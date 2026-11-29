@@ -5,7 +5,7 @@ use super::{
 use crate::{
     config::Config,
     domain::identity::{
-        application::{ClientKind, ConsentPolicy},
+        application::ConsentPolicy,
         error::IdentityError,
         session::IdentityRevocationScope,
         token::{validate_refresh_scope, verify_s256},
@@ -484,7 +484,7 @@ impl IdentityUnitOfWork for Exchange<'_> {
         {
             return Err(IdentityError::AccessDenied);
         }
-        if current_target.config.client_kind == ClientKind::BrowserSpa && !has_pkce {
+        if current_target.config.client_kind.requires_pkce() && !has_pkce {
             return Err(IdentityError::AccessDenied);
         }
         if has_pkce {

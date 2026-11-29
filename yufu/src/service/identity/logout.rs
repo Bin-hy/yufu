@@ -220,13 +220,7 @@ fn registered_redirect(
     uri: Option<&str>,
 ) -> Result<(), IdentityError> {
     if let Some(uri) = uri
-        && target.is_none_or(|target| {
-            !target
-                .config
-                .post_logout_redirect_uris
-                .iter()
-                .any(|u| u.as_str() == uri)
-        })
+        && target.is_none_or(|target| !target.config.accepts_logout_redirect(uri))
     {
         return Err(IdentityError::InvalidInput);
     }
