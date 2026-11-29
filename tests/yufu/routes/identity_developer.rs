@@ -402,6 +402,10 @@ async fn identity_developer_http_reader_requires_exact_application_environment_a
     let list: Value = list.json().await.unwrap();
     assert_safe_metadata(&list);
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    let created_at = list["items"][0]["created_at"].as_u64().unwrap();
+    let updated_at = list["items"][0]["updated_at"].as_u64().unwrap();
+    assert!(created_at > 0 && created_at < 10_000_000_000);
+    assert!(updated_at >= created_at);
     let list = f
         .client
         .get(format!("{}/api/v1{wrong_path}", f.base_url))
@@ -425,6 +429,21 @@ async fn identity_developer_http_reader_requires_exact_application_environment_a
     let reset: Value = reset.json().await.unwrap();
     assert_ne!(reset["secret"], created["secret"]);
     assert_eq!(reset["revision"], 2);
+    let after_reset = f
+        .client
+        .get(format!("{}/api/v1{path}", f.base_url))
+        .header("cookie", cookies.header())
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        after_reset["items"][0]["created_at"].as_u64(),
+        Some(created_at)
+    );
+    assert!(after_reset["items"][0]["updated_at"].as_u64().unwrap() >= updated_at);
     let stale = f
         .client
         .patch(format!("{}/api/v1{item_path}", f.base_url))
@@ -475,4 +494,29 @@ async fn identity_developer_http_reader_requires_exact_application_environment_a
         1
     );
     f.close().await;
+}
+
+#[tokio::test]
+async fn identity_developer_app_detail_reports_secret_status_in_epoch_seconds() {
+    let f = IdentityFixture::start().await;
+    let server = app(&f, "secret-status-server", false).await;
+    let spa = app_kind(&f, "secret-status-spa", false, ClientKind::BrowserSpa).await;
+    let mut cookies = BrowserCookies::default();
+    http_login(&f, &mut cookies).await;
+    for (id, configured) in [(server.app, true), (spa.app, false)] {
+        let detail = f
+            .client
+            .get(format!("{}/api/v1/developer/apps/{id}", f.base_url))
+            .header("cookie", cookies.header())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(detail.status(), 200);
+        let detail: Value = detail.json().await.unwrap();
+        for environment in detail["environments"].as_array().unwrap() {
+            assert_eq!(environment["secret_configured"], configured);
+            let updated = environment["secret_updated_at"].as_u64().unwrap();
+            assert!(updated > 0 && updated < 10_000_000_000);
+        }
+    }
 }

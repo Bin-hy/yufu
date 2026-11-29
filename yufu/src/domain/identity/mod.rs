@@ -1,6 +1,8 @@
 //! Enterprise identity and controlled application admission.
 pub mod access;
+pub mod access_directory;
 pub mod account;
+pub mod account_overview;
 pub mod admission;
 pub mod application;
 pub mod audit;

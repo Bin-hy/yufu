@@ -3,11 +3,9 @@ import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createRouter, createMemoryHistory, type Router } from 'vue-router'
 import type { Component } from 'vue'
 import Accounts from '@/pages/admin/views/accounts.vue'
-import Groups from '@/pages/admin/views/groups.vue'
 import Audit from '@/pages/admin/views/audit.vue'
 import Deliveries from '@/pages/admin/views/deliveries.vue'
 import Overview from '@/pages/admin/views/overview.vue'
-import EntityPicker from '@/components/ui/entity-picker/entity-picker.vue'
 import ConfirmHost from '@/components/Feedback/confirm-host.vue'
 import { pinia } from '@/pinia'
 import { useUserStore } from '@/pinia/stores/user'
@@ -35,7 +33,6 @@ beforeEach(() => {
     useUserStore(pinia).setCenterSession({ user_id: 12, sub: '12', username: 'operator', nickname: '操作人', person_kind: 'employee', developer_enabled: true, administrator: true, super_administrator: false, sso_session_id: 'root', auth_time: 10, expires_at: 9999999999, csrf_token: 'proof' })
     mocked.listAccounts.mockResolvedValue({ items: [], next: null })
     mocked.listInvitations.mockResolvedValue({ items: [], next: null })
-    mocked.listGroups.mockResolvedValue({ items: [], next: null })
     mocked.searchAudit.mockResolvedValue({ items: [], next: null })
     mocked.listDeliveries.mockResolvedValue({ items: [], next: null })
     mocked.getOverview.mockResolvedValue(overview)
@@ -122,32 +119,6 @@ it('邀请记录展示状态，筛选走服务端，撤销与重新签发刷新�
     await flushPromises()
     dialogButton('撤销邀请').click(); await flushPromises()
     expect(mocked.revokeAction).toHaveBeenCalledWith(pending.id, false)
-})
-it('移除组成员需要确认并说明影响，批量添加成员沿用回执中的新修订号', async () => {
-    const group = {
-        group_id: 'f1e2d3c4-0000-0000-0000-000000000001', name: '数据平台', description: null, revision: 3,
-        members: [31], member_profiles: [{ user_id: 31, username: 'member', nickname: '成员甲' }],
-        application_ids: [], application_labels: [],
-    }
-    mocked.listGroups.mockResolvedValue({ items: [group], next: null })
-    mocked.groupChange.mockResolvedValueOnce({ operation_id: 'op1', summary: { revision: 4 } })
-        .mockResolvedValueOnce({ operation_id: 'op2', summary: { revision: 5 } })
-    const { page } = await render(Groups, '/admin/groups')
-    await page.find('button[aria-label="移除成员 成员甲"]').trigger('click')
-    await flushPromises()
-    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('应用访问会一并失效')
-    dialogButton('取消').click(); await flushPromises()
-    expect(mocked.groupChange).not.toHaveBeenCalled()
-
-    const picker = page.findComponent(EntityPicker)
-    picker.vm.$emit('select', { value: 41, label: '新成员一', secondary: '' })
-    picker.vm.$emit('select', { value: 42, label: '新成员二', secondary: '' })
-    await flushPromises()
-    await page.findAll('button').find(b => b.text().includes('添加 2 名成员'))!.trigger('click')
-    await flushPromises()
-    expect(mocked.groupChange).toHaveBeenCalledTimes(2)
-    expect(mocked.groupChange.mock.calls[0]![2]).toEqual({ present: true, expected_revision: 3 })
-    expect(mocked.groupChange.mock.calls[1]![2]).toEqual({ present: true, expected_revision: 4 })
 })
 it('审计筛选传给服务端搜索接口，时间倒序字段齐全', async () => {
     mocked.searchAudit.mockResolvedValue({ items: [

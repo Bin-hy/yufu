@@ -6,6 +6,7 @@ export interface NavigationGroup { title: string; qualification?: 'developer' | 
 export const navigationGroups: NavigationGroup[] = [
     { title: '账户中心', items: [
         { name: 'dashboard-home', title: '工作台', icon: LayoutDashboard },
+        { name: 'account-overview', title: '账户概览', icon: LayoutDashboard },
         { name: 'account-profile', title: '账户资料', icon: UserRound },
         { name: 'account-apps', title: '可访问应用', icon: AppWindow },
         { name: 'account-consents', title: '资料授权', icon: KeyRound },
@@ -20,7 +21,7 @@ export const navigationGroups: NavigationGroup[] = [
         { name: 'admin-overview', title: '管理总览', icon: LayoutDashboard },
         { name: 'admin-accounts', title: '账户与邀请', icon: Users },
         { name: 'admin-external-providers', title: '第三方登录', icon: KeyRound },
-        { name: 'admin-groups', title: '用户组', icon: Network },
+        { name: 'admin-access-apps', title: '访问授权', icon: Network, children: ['admin-access-groups', 'admin-access-accounts'] },
         { name: 'admin-apps', title: '应用与审批', icon: AppWindow },
         { name: 'admin-migrations', title: '历史接入纳管', icon: ShieldCheck },
         { name: 'admin-audit', title: '身份审计', icon: ScrollText },

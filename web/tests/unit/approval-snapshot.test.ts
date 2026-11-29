@@ -8,7 +8,7 @@ import AppDetail from '@/pages/developer/views/app-detail.vue'
 import type { EnvironmentConfig } from '@/pages/developer/api/type'
 const mocked = vi.hoisted(() => ({
     getApp: vi.fn(), changeApp: vi.fn(), getReaders: vi.fn(), changeReader: vi.fn(), getApproval: vi.fn(), getAppDeliveries: vi.fn(),
-    toast: vi.fn(), getCandidates: vi.fn(), getProviderMetadata: vi.fn(), getAssignments: vi.fn(), setAssignment: vi.fn(), setTestUser: vi.fn(),
+    toast: vi.fn(), getCandidates: vi.fn(), getProviderMetadata: vi.fn(), getAccessApp: vi.fn(), searchAccounts: vi.fn(),
 }))
 vi.mock('@/utils/toast', () => ({ emitToast: mocked.toast }))
 vi.mock('@/pages/developer/api', () => ({
@@ -16,14 +16,15 @@ vi.mock('@/pages/developer/api', () => ({
     getApproval: mocked.getApproval, getCandidates: mocked.getCandidates, getProviderMetadata: mocked.getProviderMetadata,
     listApps: vi.fn(), registerApp: vi.fn(), registerAdminApp: vi.fn(),
 }))
-vi.mock('@/pages/admin/api', () => ({ getAssignments: mocked.getAssignments, setAssignment: mocked.setAssignment, setTestUser: mocked.setTestUser }))
+vi.mock('@/pages/admin/api', () => ({ searchAccounts: mocked.searchAccounts }))
+vi.mock('@/pages/admin/api/access', () => ({ getAccessApp: mocked.getAccessApp }))
 const identity = { user_id: 12, sub: '12', username: 'employee', nickname: 'Employee', person_kind: 'employee' as const, developer_enabled: true, administrator: true, super_administrator: false, sso_session_id: 'root-one', auth_time: 10, expires_at: 9999999999, csrf_token: 'proof' }
 const config = (audience: string, redirect: string): EnvironmentConfig => ({ client_kind: 'server_web', redirect_uris: [redirect], post_logout_redirect_uris: [], browser_origins: [], access_audience: audience, identity_scopes: 'openid profile', consent_policy: 'user_consent', logout_capability: 'online', backchannel_logout_uri: null })
 const active = config('urn:app:api', 'https://app.example/callback')
 const application = {
     application_id: 1, app_key: 'app', name: 'App', description: null, management_mode: 'developer_managed' as const, third_party: false,
     active: true, revision: 3, owner_user_id: 12, members: [{ user_id: 12, member_role: 'owner' }],
-    environments: [{ environment_id: 'prod', kind: 'production' as const, client_id: 'client', primary_client_kind: 'server_web' as const, secret_revision: 1, revision: 3, lifecycle_epoch: 1, active_version_id: 'v1', latest: { version_id: 'v2', version: 2, config: active, candidate_client_id: null }, active_config: active, pending_approval: 'ap1' }],
+    environments: [{ environment_id: 'prod', kind: 'production' as const, client_id: 'client', primary_client_kind: 'server_web' as const, secret_revision: 1, secret_configured: true, secret_updated_at: 1700000000, revision: 3, lifecycle_epoch: 1, active_version_id: 'v1', latest: { version_id: 'v2', version: 2, config: active, candidate_client_id: null }, active_config: active, pending_approval: 'ap1' }],
     access: { assignments: [], test_users: [] },
 }
 let wrappers: VueWrapper[] = []
@@ -34,12 +35,13 @@ beforeEach(() => {
     mocked.getApp.mockResolvedValue(application)
     mocked.getReaders.mockResolvedValue({ items: [], next: null })
     mocked.getAppDeliveries.mockResolvedValue({ items: [], next: null })
-    mocked.getAssignments.mockResolvedValue([])
+    mocked.getAccessApp.mockResolvedValue({ application_id: 1, name: 'App', active: true, revision: 3, development_environment_id: 'dev', direct_assignments: [], test_users: [], counts: { direct_users: 0, direct_groups: 0, effective_users: 0, test_users: 0 } })
+    mocked.searchAccounts.mockResolvedValue({ items: [], next: null })
     mocked.getProviderMetadata.mockResolvedValue({ issuer: 'https://id.example' })
 })
 afterEach(() => { for (const wrapper of wrappers) wrapper.unmount(); wrappers = [] })
 async function render(path = '/admin/apps/1') {
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/apps/:id', name: 'admin-app', component: {} }, { path: '/developer/apps/:id', name: 'developer-app', component: {} }] })
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/apps/:id', name: 'admin-app', component: {} }, { path: '/developer/apps/:id', name: 'developer-app', component: {} }, { path: '/admin/access/apps/:id?', name: 'admin-access-apps', component: {} }] })
     await router.push(path)
     const wrapper = mount(AppDetail, { global: { plugins: [pinia, router] } })
     wrappers.push(wrapper)

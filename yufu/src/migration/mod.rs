@@ -37,6 +37,7 @@ use crate::seed;
 mod m20261113_000002_product_audit;
 mod m20261117_000001_site_branding;
 mod m20261127_000001_external_identity;
+mod m20261129_000001_access_assignment_user_index;
 pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
@@ -108,6 +109,12 @@ impl MigratorTrait for Migrator {
         migrations.push(Box::new(m20261127_000001_external_identity::Migration));
         migrations.push(Box::new(
             seed::m20261127_000002_external_identity_operations::Migration,
+        ));
+        migrations.push(Box::new(
+            m20261129_000001_access_assignment_user_index::Migration,
+        ));
+        migrations.push(Box::new(
+            seed::m20261129_000002_access_batch_operations::Migration,
         ));
         migrations
     }

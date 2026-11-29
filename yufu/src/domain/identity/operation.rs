@@ -29,6 +29,9 @@ pub enum IdentityOperation {
     GroupDelete,
     ApplicationAssignment,
     ApplicationTestUser,
+    AccessAssignmentBatch,
+    GroupMemberBatch,
+    ApplicationTestUserBatch,
     ApplicationRegister,
     ApplicationActivate,
     ApplicationMetadata,
@@ -72,6 +75,9 @@ impl IdentityOperation {
         Self::GroupDelete,
         Self::ApplicationAssignment,
         Self::ApplicationTestUser,
+        Self::AccessAssignmentBatch,
+        Self::GroupMemberBatch,
+        Self::ApplicationTestUserBatch,
         Self::ApplicationRegister,
         Self::ApplicationActivate,
         Self::ApplicationMetadata,
@@ -140,6 +146,11 @@ impl IdentityOperation {
                 "PATCH",
                 "/admin/apps/{id}/environments/{env}/test-users/{user_id}",
             ),
+            Self::AccessAssignmentBatch => ("PATCH", "/admin/access/assignments"),
+            Self::GroupMemberBatch => ("PATCH", "/admin/groups/{id}/members"),
+            Self::ApplicationTestUserBatch => {
+                ("PATCH", "/admin/apps/{id}/environments/{env}/test-users")
+            }
         }
     }
     /// Only used when the operation is first registered during upgrade.
@@ -180,6 +191,10 @@ impl IdentityOperation {
                 ("PATCH", "/user/role")
             }
             Self::ApplicationAssignment | Self::ApplicationTestUser => ("PATCH", "/application"),
+            Self::AccessAssignmentBatch | Self::ApplicationTestUserBatch => {
+                ("PATCH", "/application")
+            }
+            Self::GroupMemberBatch => ("PATCH", "/user/role"),
         }
     }
 }

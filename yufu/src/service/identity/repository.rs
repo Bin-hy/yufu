@@ -75,6 +75,20 @@ pub trait IdentityTransaction: SecurityTransaction {
         &mut self,
         query: crate::domain::identity::console::ConsoleQuery,
     ) -> Result<crate::domain::identity::console::ConsoleResult, IdentityError>;
+    async fn access_read(
+        &mut self,
+        query: crate::domain::identity::access_directory::AccessQuery,
+    ) -> Result<crate::domain::identity::access_directory::AccessResult, IdentityError>;
+    async fn account_overview(
+        &mut self,
+        user_id: i32,
+        now_millis: u64,
+        activity_limit: u32,
+    ) -> Result<crate::domain::identity::account_overview::AccountOverview, IdentityError>;
+    async fn developer_overview(
+        &mut self,
+        user_id: i32,
+    ) -> Result<crate::domain::identity::account_overview::DeveloperOverview, IdentityError>;
     async fn personal_consent_environment(
         &mut self,
         user_id: i32,
@@ -91,6 +105,20 @@ pub trait IdentityTransaction: SecurityTransaction {
         reference: &auth::claims::LogoutReference,
     ) -> Result<Option<crate::entity::identity_oidc_rp_session::Model>, IdentityError>;
     async fn group_workspace(&mut self, group_id: Uuid) -> Result<GroupWorkspace, IdentityError>;
+    async fn group_access_meta(
+        &mut self,
+        group_id: Uuid,
+    ) -> Result<Option<(u64, Vec<i32>)>, IdentityError>;
+    async fn group_member_subset(
+        &mut self,
+        group_id: Uuid,
+        user_ids: &[i32],
+    ) -> Result<Vec<i32>, IdentityError>;
+    async fn test_user_subset(
+        &mut self,
+        environment_id: Uuid,
+        user_ids: &[i32],
+    ) -> Result<Vec<i32>, IdentityError>;
     async fn group_ids(
         &mut self,
         after: Option<Uuid>,
@@ -447,6 +475,8 @@ pub struct EnvironmentWorkspace {
     pub client_id: String,
     pub primary_client_kind: crate::domain::identity::application::ClientKind,
     pub secret_revision: u64,
+    pub secret_configured: bool,
+    pub secret_updated_at: Option<u64>,
     pub revision: u64,
     pub lifecycle_epoch: u64,
     pub active_version_id: Option<Uuid>,
@@ -497,6 +527,7 @@ pub struct ReaderSummary {
     pub enabled: bool,
     pub revision: u64,
     pub created_at: u64,
+    pub updated_at: u64,
 }
 
 pub struct InvitationWrite {
@@ -778,10 +809,31 @@ pub enum IdentityWrite {
         present: bool,
         actor_id: i32,
     },
+    SetAssignments {
+        application_id: i32,
+        targets: Vec<AssignmentTarget>,
+        present: bool,
+        expected_revision: u64,
+        actor_id: i32,
+    },
     SetTestUser {
         environment_id: Uuid,
         user_id: i32,
         present: bool,
+        actor_id: i32,
+    },
+    SetTestUsers {
+        environment_id: Uuid,
+        user_ids: Vec<i32>,
+        present: bool,
+        expected_revision: u64,
+        actor_id: i32,
+    },
+    SetGroupMembers {
+        group_id: Uuid,
+        user_ids: Vec<i32>,
+        present: bool,
+        expected_revision: u64,
         actor_id: i32,
     },
     RecomputeGeneration {

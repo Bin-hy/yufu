@@ -231,8 +231,22 @@ async function readReceipt(page: Page): Promise<{ appId: number; secret: string 
   const href = await receipt.getByRole('link', { name: '查看开发接入配置' }).getAttribute('href')
   expect(href).toMatch(/^\/developer\/apps\/\d+$/)
   const appId = Number(href!.split('/').pop())
-  const secrets = await receipt.locator('[data-client-secret]').allTextContents()
-  const secret = secrets[0]?.trim() ?? null
+  let secret: string | null = null
+  const save = receipt.getByRole('button', { name: '保存接入凭据' })
+  if (await save.count()) {
+    await save.click()
+    const dialog = page.getByRole('dialog', { name: '保存接入凭据' })
+    await expect(dialog).toBeVisible()
+    // allTextContents crashes Firefox's content process on this drawer.
+    const secretText = await dialog
+      .locator('[data-credential-kind="client_secret"] [data-credential-secret]')
+      .first()
+      .textContent()
+    secret = secretText?.trim() ?? null
+    await dialog.locator('#credential-handoff-ack').check()
+    await dialog.getByRole('button', { name: '我已安全保存' }).click()
+    await expect(dialog).toHaveCount(0)
+  }
   return { appId, secret }
 }
 
@@ -258,19 +272,16 @@ async function createReader(
   await page.goto(cfg.opOrigin + `/developer/apps/${appId}`)
   await expect(page.locator('#detail-environment')).toBeVisible()
   await page.selectOption('#detail-environment', environmentId)
-  const button = page.getByRole('button', { name: '为生效 Audience 创建后端凭据' })
+  const button = page.getByRole('button', { name: /创建默认凭据|添加附加凭据/ }).first()
   await expect(button).toBeEnabled()
   await button.click()
-  const section = page
-    .locator('section')
-    .filter({ has: page.getByRole('heading', { name: /^后端内省凭据 / }) })
-    .first()
-  await expect(section).toBeVisible()
-  const heading = (await section.getByRole('heading').textContent())!.trim()
-  const readerId = heading.replace('后端内省凭据 ', '').trim()
-  const secret = (await section.locator('code').textContent())!.trim()
-  await section.getByRole('button', { name: '隐藏密钥' }).click()
-  await expect(section).toHaveCount(0)
+  const dialog = page.getByRole('dialog', { name: '保存接入凭据' })
+  await expect(dialog).toBeVisible()
+  const readerId = (await dialog.locator('[data-reader-id]').first().getAttribute('data-reader-id'))!.trim()
+  const secret = (await dialog.locator('[data-credential-secret]').first().textContent())!.trim()
+  await dialog.locator('#credential-handoff-ack').check()
+  await dialog.getByRole('button', { name: '我已安全保存' }).click()
+  await expect(dialog).toHaveCount(0)
   return { readerId, secret }
 }
 
@@ -367,7 +378,7 @@ test('a developer registers Web A and SPA B, collaborates, transfers ownership a
     await confirmRegistration(a.page)
     const webReceipt = await readReceipt(a.page)
     expect(webReceipt.secret, 'Web A must receive a one-time client secret').toBeTruthy()
-    await expect(a.page.getByText('开发环境密钥（仅此次展示）')).toBeVisible()
+    await expect(a.page.getByText(/已生成 \d+ 个客户端密钥/)).toBeVisible()
     await a.page.getByRole('button', { name: '我已保存，隐藏回执' }).click()
     await expect(a.page.getByRole('heading', { name: '应用已建立' })).toHaveCount(0)
 
@@ -403,7 +414,7 @@ test('a developer registers Web A and SPA B, collaborates, transfers ownership a
     await confirmRegistration(a.page)
     const spaReceipt = await readReceipt(a.page)
     expect(spaReceipt.secret, 'SPA B must not receive a client secret').toBeNull()
-    await expect(a.page.getByText('密钥（仅此次展示）')).toHaveCount(0)
+    await expect(a.page.getByText('无 OIDC 客户端密钥')).toBeVisible()
     await a.page.getByRole('button', { name: '我已保存，隐藏回执' }).click()
 
     await a.page.goto(cfg.opOrigin + `/developer/apps/${spaReceipt.appId}`)

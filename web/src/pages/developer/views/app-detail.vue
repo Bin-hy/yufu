@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
-import { Copy, KeyRound, RefreshCw, ShieldCheck, Users, X } from '@lucide/vue'
+import { computed, nextTick, onScopeDispose, reactive, ref, watch } from 'vue'
+import { Copy, RefreshCw, ShieldCheck, Users } from '@lucide/vue'
 import { usePageContext } from '@/workspace/page-context'
 import { useUserStore } from '@/pinia/stores/user'
+import { onSessionReset } from '@/workspace/session'
 import { useAsyncQuery } from '@/composables/use-async-query'
 import { useCursorPage } from '@/composables/use-cursor-page'
 import { useAsyncMutation } from '@/composables/use-async-mutation'
-import { useEphemeralResult, useOperationKey } from '@/composables/use-ephemeral-result'
+import { useOperationKey } from '@/composables/use-ephemeral-result'
 import {
     getApp,
     changeApp,
@@ -17,8 +18,9 @@ import {
     getAppDeliveries,
     getProviderMetadata,
 } from '../api'
-import { getAssignments, searchAccounts, searchGroups, setAssignment, setTestUser } from '@/pages/admin/api'
-import type { Assignment, Environment, EnvironmentConfig, Reader, TestUserSummary } from '../api/type'
+import { searchAccounts } from '@/pages/admin/api'
+import { getAccessApp } from '@/pages/admin/api/access'
+import type { Environment, EnvironmentConfig, Reader } from '../api/type'
 import { validateEnvironmentConfig } from '../api/validation'
 import FailureFeedback from '@/components/Feedback/failure-feedback.vue'
 import PageHeader from '@/components/workspace/page-header.vue'
@@ -29,8 +31,13 @@ import UiButton from '@/components/ui/button/button.vue'
 import UiFormField from '@/components/ui/form-field/form-field.vue'
 import EntityPicker from '@/components/ui/entity-picker/entity-picker.vue'
 import type { PickerOption } from '@/components/ui/entity-picker/types'
-import { accountOption, groupOption } from '@/lib/picker-options'
+import { accountOption } from '@/lib/picker-options'
 import ConfigEditor from '../components/config-editor.vue'
+import ClientSecretCard from '../components/client-secret-card.vue'
+import IntrospectionCredentialCard from '../components/introspection-credential-card.vue'
+import CredentialHandoffDrawer from '../components/credential-handoff-drawer.vue'
+import { clientSecretHandoff, readerSecretHandoff, type HandoffItem } from '@/lib/credential-handoff'
+import { showModal } from '@/utils/modal'
 import { emitToast } from '@/utils/toast'
 
 const context = usePageContext(),
@@ -84,7 +91,7 @@ watch(
 )
 const readers = useCursorPage(
     () => `readers:${id.value}:${selected.value}`,
-    (after, signal) => getReaders(administrator.value, id.value, selected.value, signal, after),
+    (after, signal) => getReaders(administrator.value, id.value, selected.value, signal, after, 50),
     () => context.active.value && !!selected.value,
 )
 const deliveries = useCursorPage(
@@ -115,10 +122,10 @@ const deliveryStatusNames: Record<string, string> = {
     permanent_failure: '发送失败',
     expired: '已超过期限',
 }
-const assignments = useAsyncQuery({
-    key: () => `assignments:${id.value}`,
-    active: () => context.active.value && administrator.value,
-    loader: (signal) => getAssignments(id.value, signal),
+const accessSummary = useAsyncQuery({
+    key: () => `access-summary:${id.value}`,
+    active: () => context.active.value && administrator.value && id.value > 0,
+    loader: (signal) => getAccessApp(id.value, signal),
 })
 const approval = useAsyncQuery({
     key: () => `approval:${env.value?.pending_approval ?? ''}`,
@@ -128,19 +135,24 @@ const approval = useAsyncQuery({
 })
 const mutation = useAsyncMutation(),
     { pending, error: writeError } = mutation,
-    operationKey = useOperationKey(),
-    secret = useEphemeralResult<{ label: string; value: string }>(),
-    shownSecret = secret.value
-const assignment = reactive({
-        kind: 'user' as 'user' | 'group',
-        target: '' as string | number,
-        targetLabel: '',
-        targetSecondary: '',
-        present: true,
+    operationKey = useOperationKey()
+const handoffOpen = ref(false)
+const handoffItems = ref<HandoffItem[]>([])
+const issuer = computed(() => provider.data.value?.issuer ?? '')
+function showHandoff(items: HandoffItem[]) {
+    handoffItems.value = items
+    handoffOpen.value = true
+}
+function updateHandoffOpen(value: boolean) {
+    handoffOpen.value = value
+    if (!value) handoffItems.value = []
+}
+onScopeDispose(
+    onSessionReset(() => {
+        handoffOpen.value = false
+        handoffItems.value = []
     }),
-    testUser = ref<number | ''>(''),
-    testUserLabel = ref(''),
-    testUserSecondary = ref('')
+)
 const ownerMember = computed(() =>
     data.value?.members.find((member) => member.user_id === data.value?.owner_user_id),
 )
@@ -163,45 +175,6 @@ function clearCandidate() {
     candidateLabel.value = ''
     candidateSecondary.value = ''
 }
-const loadAssignmentOptions = async (
-    query: string,
-    signal: AbortSignal,
-): Promise<PickerOption[]> => {
-    if (assignment.kind === 'group') {
-        const page = await searchGroups(query, signal)
-        return page.items.map(groupOption)
-    }
-    const page = await searchAccounts(query, signal)
-    return page.items.map(accountOption)
-}
-const loadAccountOptionsForTest = async (
-    query: string,
-    signal: AbortSignal,
-): Promise<PickerOption[]> => {
-    const page = await searchAccounts(query, signal)
-    return page.items.map(accountOption)
-}
-function chooseAssignmentTarget(option: PickerOption) {
-    assignment.target = assignment.kind === 'group' ? String(option.value) : Number(option.value)
-    assignment.targetLabel = option.label
-    assignment.targetSecondary = option.secondary ?? ''
-}
-function clearAssignmentTarget() {
-    assignment.target = ''
-    assignment.targetLabel = ''
-    assignment.targetSecondary = ''
-}
-function chooseTestUser(option: PickerOption) {
-    testUser.value = Number(option.value)
-    testUserLabel.value = option.label
-    testUserSecondary.value = option.secondary ?? ''
-}
-function clearTestUser() {
-    testUser.value = ''
-    testUserLabel.value = ''
-    testUserSecondary.value = ''
-}
-watch(() => assignment.kind, clearAssignmentTarget)
 const fieldLabels: Record<keyof EnvironmentConfig, string> = {
     launch_url: '应用启动地址',
     launch_description: '启动说明',
@@ -269,16 +242,10 @@ async function recoverFailure() {
 async function update(path: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown) {
     return mutation.run(
         () => changeApp(administrator.value, id.value, path, method, body, operationKey({ id: id.value, path, body })),
-        async (receipt) => {
-            if (receipt.client_secret)
-                shownSecret.value = {
-                    label: '客户端密钥（仅此次展示）',
-                    value: receipt.client_secret,
-                }
+        async () => {
             await state.refresh()
             readers.invalidate()
             deliveries.invalidate()
-            assignments.invalidate()
             approval.invalidate()
         },
     )
@@ -327,90 +294,122 @@ async function review(approve: boolean) {
             accept_logout_limitation: limitation.value,
         })
 }
-async function readerChange(reader: Reader | null, reset: boolean) {
+async function resetClientSecret() {
+    if (!env.value || !data.value) return
+    const current = env.value
+    const confirmed = await showModal({
+        title: '重置客户端密钥',
+        content: '旧密钥会立即失效，使用旧密钥的服务端将在下次登录时失败。确认生成新密钥？',
+        confirmText: '重置并生成新密钥',
+        destructive: true,
+    })
+    if (!confirmed) return
+    await mutation.run(
+        () =>
+            changeApp(
+                administrator.value,
+                id.value,
+                `${envPath(current)}/secret/reset`,
+                'POST',
+                { expected_revision: current.revision },
+                operationKey({ id: id.value, path: 'secret/reset', revision: current.revision }),
+            ),
+        async (receipt) => {
+            if (receipt.client_secret)
+                showHandoff([
+                    clientSecretHandoff({
+                        environmentId: current.environment_id,
+                        environmentKind: current.kind,
+                        clientId: current.client_id,
+                        secret: receipt.client_secret,
+                        issuer: issuer.value,
+                    }),
+                ])
+            await state.refresh()
+        },
+    )
+}
+
+async function createReader() {
     if (!env.value?.active_config) return
-    const body = reader
-        ? {
-              expected_revision: reader.revision,
-              enabled: reset ? reader.enabled : !reader.enabled,
-              reset_secret: reset,
-          }
-        : { audience: env.value.active_config.access_audience }
+    const current = env.value
+    const audience = current.active_config!.access_audience
     await mutation.run(
         () =>
             changeReader(
                 administrator.value,
                 id.value,
                 selected.value,
-                reader?.reader_id ?? null,
-                body,
-                operationKey({ reader: reader?.reader_id, body }),
+                null,
+                { audience },
+                operationKey({ environment: selected.value, audience }),
             ),
         async (receipt) => {
             if (receipt.secret)
-                shownSecret.value = {
-                    label: `后端内省凭据 ${receipt.reader_id}`,
-                    value: receipt.secret,
-                }
+                showHandoff([
+                    readerSecretHandoff({
+                        environmentId: current.environment_id,
+                        environmentKind: current.kind,
+                        readerId: receipt.reader_id,
+                        audience,
+                        secret: receipt.secret,
+                        issuer: issuer.value,
+                    }),
+                ])
             await readers.refresh()
         },
     )
 }
-async function assign() {
-    if (!data.value || assignment.target === '') return
-    const target = {
-        kind: assignment.kind,
-        id: assignment.kind === 'user' ? Number(assignment.target) : String(assignment.target),
-    }
-    const body = { target, present: assignment.present, revision: data.value.revision }
-    await mutation.run(
-        () => setAssignment(id.value, target, assignment.present, data.value!.revision, operationKey(body)),
-        async () => {
-            await state.refresh()
-            await assignments.refresh()
-            clearAssignmentTarget()
-        },
-    )
-}
-async function test(present: boolean) {
-    if (!env.value || !data.value || !testUser.value) return
+
+async function readerChange(reader: Reader, reset: boolean) {
+    if (!env.value) return
+    const current = env.value
     const body = {
-        id: id.value,
-        env: selected.value,
-        user: Number(testUser.value),
-        present,
-        revision: data.value.revision,
+        expected_revision: reader.revision,
+        enabled: reset ? reader.enabled : !reader.enabled,
+        reset_secret: reset,
     }
-    const done = await mutation.run(
-        () => setTestUser(id.value, selected.value, Number(testUser.value), present, data.value!.revision, operationKey(body)),
-        () => state.refresh(),
-    )
-    if (done) {
-        emitToast({ type: 'success', message: present ? '已添加开发测试访问' : '已移除开发测试访问' })
-        clearTestUser()
-    }
-}
-async function removeAssignment(target: Assignment) {
-    if (!data.value) return
-    const body = { target, present: false, revision: data.value.revision }
-    const done = await mutation.run(
-        () => setAssignment(id.value, target, false, data.value!.revision, operationKey(body)),
-        async () => {
-            await state.refresh()
-            await assignments.refresh()
+    await mutation.run(
+        () =>
+            changeReader(
+                administrator.value,
+                id.value,
+                selected.value,
+                reader.reader_id,
+                body,
+                operationKey({ reader: reader.reader_id, body }),
+            ),
+        async (receipt) => {
+            if (reset && receipt.secret)
+                showHandoff([
+                    readerSecretHandoff({
+                        environmentId: current.environment_id,
+                        environmentKind: current.kind,
+                        readerId: reader.reader_id,
+                        audience: reader.approved_audience,
+                        secret: receipt.secret,
+                        issuer: issuer.value,
+                    }),
+                ])
+            await readers.refresh()
         },
     )
-    if (done) emitToast({ type: 'success', message: '已移除生产访问分配' })
 }
-async function removeTestUser(user: TestUserSummary) {
-    if (!data.value) return
-    const body = { id: id.value, env: user.environment_id, user: user.user_id, present: false, revision: data.value.revision }
-    const done = await mutation.run(
-        () => setTestUser(id.value, user.environment_id, user.user_id, false, data.value!.revision, operationKey(body)),
-        () => state.refresh(),
-    )
-    if (done) emitToast({ type: 'success', message: `已移除 ${user.nickname || user.username} 的测试访问` })
+
+function copyReaderId(reader: Reader) {
+    void copy(reader.reader_id, 'Reader ID')
 }
+
+watch(
+    [data, () => context.route.value.hash],
+    async ([app, hash]) => {
+        if (app && hash === '#credentials') {
+            await nextTick()
+            document.getElementById('credentials')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+    },
+    { immediate: true },
+)
 async function toggleLifecycle() {
     if (!data.value) return
     if (data.value.active) {
@@ -459,32 +458,13 @@ const envStatus = computed(() => {
             :recovery-label="['reload', 'check-result'].includes(mutation.failure.value?.recovery ?? '') ? '加载最新数据（保留输入）' : undefined"
             :recover="recoverFailure" />
 
-        <section v-if="shownSecret" class="panel mb-5 border-warning/30">
-            <header class="panel-heading bg-warning/[0.04]">
-                <div>
-                    <h2>{{ shownSecret.label }}</h2>
-                    <p>仅此次展示，离开页面后无法再次查看。</p>
-                </div>
-                <span class="status-badge status-warning">敏感信息</span>
-            </header>
-            <div class="surface-body space-y-3">
-                <div class="copy-field">
-                    <code>{{ shownSecret.value }}</code>
-                    <button type="button" class="icon-button" aria-label="复制密钥" title="复制密钥" @click="copy(shownSecret.value, '密钥')">
-                        <Copy :size="14" aria-hidden="true" />
-                    </button>
-                </div>
-                <p class="form-help">存入服务端秘密配置，离开页面后清除。</p>
-                <UiButton variant="outline" @click="secret.clear()">隐藏密钥</UiButton>
-            </div>
-        </section>
-
         <DataState :status="status" :error="error" @retry="state.refresh()">
             <div v-if="data" class="space-y-6">
                 <nav class="section-nav" aria-label="页面章节">
                     <a href="#overview">应用概览</a>
                     <a href="#environment">环境配置</a>
                     <a href="#integration">标准接入</a>
+                    <a href="#credentials">接入凭据</a>
                     <a href="#deliveries">通知与分配</a>
                 </nav>
 
@@ -660,50 +640,46 @@ const envStatus = computed(() => {
                 </section>
 
                 <section id="integration" class="scroll-mt-24">
-                    <div class="content-grid content-grid-2">
-                        <section class="panel">
-                            <header class="panel-heading"><h2 class="flex items-center gap-2">标准接入配置 <InfoHint text="授权码流程要求 S256 PKCE、state 与 nonce；验证签名、issuer、audience。保护 API 在线内省缓存最长 5 秒。" /></h2></header>
-                            <div class="surface-body space-y-3 text-[11.5px] leading-6">
-                                <div class="copy-field">
-                                    <div class="min-w-0">
-                                        <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Issuer</p>
-                                        <code class="mt-1 block break-all">{{ provider.data.value?.issuer }}</code>
-                                    </div>
-                                    <button type="button" class="icon-button" aria-label="复制 Issuer" title="复制 Issuer" @click="copy(provider.data.value?.issuer ?? '', 'Issuer')"><Copy :size="13" aria-hidden="true" /></button>
+                    <section class="panel">
+                        <header class="panel-heading"><h2 class="flex items-center gap-2">标准接入配置 <InfoHint text="授权码流程要求 S256 PKCE、state 与 nonce；验证签名、issuer、audience。保护 API 在线内省缓存最长 5 秒。" /></h2></header>
+                        <div class="surface-body space-y-3 text-[11.5px] leading-6">
+                            <div class="copy-field">
+                                <div class="min-w-0">
+                                    <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Issuer</p>
+                                    <code class="mt-1 block break-all">{{ provider.data.value?.issuer }}</code>
                                 </div>
-                                <p class="break-all text-muted-foreground">Discovery：{{ provider.data.value?.issuer }}/.well-known/openid-configuration</p>
-                                <p v-if="env?.active_config">生效范围 {{ env.active_config.identity_scopes }} · Audience <span class="mono">{{ env.active_config.access_audience }}</span></p>
-                                <p v-else class="text-muted-foreground">此环境尚无生效接入配置。</p>
-                                <UiButton
-                                    v-if="env && env.primary_client_kind === 'server_web'"
-                                    variant="outline"
-                                    :disabled="pending"
-                                    :loading="pending"
-                                    @click="update(`${envPath(env)}/secret/reset`, 'POST', { expected_revision: env.revision })"
-                                    >重置本环境客户端密钥</UiButton
-                                >
+                                <button type="button" class="icon-button" aria-label="复制 Issuer" title="复制 Issuer" @click="copy(provider.data.value?.issuer ?? '', 'Issuer')"><Copy :size="13" aria-hidden="true" /></button>
                             </div>
-                        </section>
+                            <p class="break-all text-muted-foreground">Discovery：{{ provider.data.value?.issuer }}/.well-known/openid-configuration</p>
+                            <p v-if="env?.active_config">生效范围 {{ env.active_config.identity_scopes }} · Audience <span class="mono">{{ env.active_config.access_audience }}</span></p>
+                            <p v-else class="text-muted-foreground">此环境尚无生效接入配置。</p>
+                        </div>
+                    </section>
+                </section>
 
-                        <section class="panel">
-                            <header class="panel-heading"><h2 class="flex items-center gap-2">保护 API 内省凭据 <InfoHint text="仅交给此环境的后端 API；浏览器不能保存该秘密。" /></h2></header>
-                            <div class="surface-body space-y-3">
-                                <UiButton :disabled="pending || !env?.active_config" :loading="pending" variant="outline" @click="readerChange(null, false)"><KeyRound :size="14" aria-hidden="true" />为生效 Audience 创建后端凭据</UiButton>
-                                <p v-if="readers.error.value" role="alert" class="inline-error">{{ readers.error.value }}</p>
-                                <div v-if="readers.data.value?.items.length" class="space-y-2">
-                                    <article v-for="reader in readers.data.value?.items" :key="reader.id" class="rounded-lg border border-border p-3">
-                                        <p class="mono break-all text-[11px]">{{ reader.reader_id }} · {{ reader.enabled ? '启用' : '停用' }} · {{ reader.approved_audience }}</p>
-                                        <div class="mt-2 flex gap-2">
-                                            <UiButton variant="ghost" size="sm" :disabled="pending" @click="readerChange(reader, true)">重置秘密</UiButton>
-                                            <UiButton variant="ghost" size="sm" :disabled="pending" @click="readerChange(reader, false)">{{ reader.enabled ? '停用' : '启用' }}</UiButton>
-                                        </div>
-                                    </article>
-                                </div>
-                                <p v-else class="text-[11px] text-muted-foreground">此环境尚无后端内省凭据。</p>
-                                <UiButton v-if="readers.data.value?.next" variant="outline" size="sm" :disabled="pending" @click="readers.next()">下一页凭据</UiButton>
-                            </div>
-                        </section>
+                <section id="credentials" class="scroll-mt-24">
+                    <div class="page-section-title">
+                        <h2>接入凭据</h2>
+                        <span class="status-badge status-muted">{{ env ? (env.kind === 'development' ? '开发环境' : '生产环境') : '未选择环境' }}</span>
                     </div>
+                    <div v-if="env" class="content-grid content-grid-2">
+                        <ClientSecretCard
+                            :environment="env"
+                            :pending="pending"
+                            @reset="resetClientSecret"
+                            @copy="(value) => copy(value, 'Client ID')"
+                        />
+                        <IntrospectionCredentialCard
+                            :readers="readers.data.value?.items ?? []"
+                            :active-audience="env.active_config?.access_audience ?? null"
+                            :pending="pending"
+                            @create="createReader"
+                            @reset="(reader) => readerChange(reader, true)"
+                            @toggle="(reader) => readerChange(reader, false)"
+                            @copy="copyReaderId"
+                        />
+                    </div>
+                    <p v-if="readers.error.value" role="alert" class="inline-error mt-3">{{ readers.error.value }}</p>
                 </section>
 
                 <section id="deliveries" class="scroll-mt-24">
@@ -722,74 +698,51 @@ const envStatus = computed(() => {
                         </section>
 
                         <section v-if="administrator" class="panel">
-                            <header class="panel-heading"><h2 class="flex items-center gap-2">可访问团队与账户 <InfoHint text="生产环境只有明确分配的账户或用户组才能访问；开发环境额外允许维护者与本页列出的测试账户。" /></h2></header>
-                            <div class="surface-body space-y-4">
-                                <p v-if="assignments.error.value" class="inline-error">{{ assignments.error.value }}</p>
+                            <header class="panel-heading">
                                 <div>
-                                    <p class="mb-2 flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                        <ShieldCheck :size="11" aria-hidden="true" />生产访问 · {{ assignments.data.value?.length ?? 0 }}
-                                    </p>
-                                    <div class="flex flex-wrap gap-1.5">
-                                        <span v-for="entry in assignments.data.value" :key="entry.target.kind + ':' + entry.target.id" class="flex max-w-full items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5">
-                                            <span class="flex min-w-0 flex-col">
-                                                <span class="truncate text-[11px] font-semibold">{{ entry.label }}</span>
-                                                <span class="truncate text-[9.5px] text-muted-foreground">{{ entry.secondary }}</span>
-                                            </span>
-                                            <button type="button" class="icon-button text-destructive" :disabled="pending" :aria-label="'移除 ' + entry.label" title="移除" @click="removeAssignment(entry.target)"><X :size="12" aria-hidden="true" /></button>
-                                        </span>
-                                        <span v-if="!assignments.data.value?.length" class="text-[11px] text-muted-foreground">尚未明确分配</span>
+                                    <h2 class="flex items-center gap-2">
+                                        可访问团队与账户
+                                        <InfoHint text="授权关系已集中到访问授权中心管理；这里只展示摘要。" />
+                                    </h2>
+                                    <p>生产访问与开发测试账户在访问授权中心统一维护。</p>
+                                </div>
+                                <RouterLink
+                                    class="ui-button ui-button-outline"
+                                    :to="{ name: 'admin-access-apps', params: { id: data.application_id } }"
+                                >在访问授权中心管理</RouterLink>
+                            </header>
+                            <div class="surface-body space-y-3">
+                                <p v-if="accessSummary.error.value" class="inline-error">{{ accessSummary.error.value }}</p>
+                                <div class="grid gap-2 sm:grid-cols-4">
+                                    <div class="rounded-lg border border-border bg-muted/25 p-3">
+                                        <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">直配账户</p>
+                                        <p class="mt-1 text-lg font-semibold">{{ accessSummary.data.value?.counts.direct_users ?? 0 }}</p>
+                                    </div>
+                                    <div class="rounded-lg border border-border bg-muted/25 p-3">
+                                        <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">直配用户组</p>
+                                        <p class="mt-1 text-lg font-semibold">{{ accessSummary.data.value?.counts.direct_groups ?? 0 }}</p>
+                                    </div>
+                                    <div class="rounded-lg border border-border bg-muted/25 p-3">
+                                        <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">生效账户</p>
+                                        <p class="mt-1 text-lg font-semibold">{{ accessSummary.data.value?.counts.effective_users ?? 0 }}</p>
+                                    </div>
+                                    <div class="rounded-lg border border-border bg-muted/25 p-3">
+                                        <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">测试账户</p>
+                                        <p class="mt-1 text-lg font-semibold">{{ accessSummary.data.value?.counts.test_users ?? 0 }}</p>
                                     </div>
                                 </div>
-                                <div>
-                                    <p class="mb-2 flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                        <Users :size="11" aria-hidden="true" />开发测试账户 · {{ data.access.test_users.length }}
-                                    </p>
-                                    <div class="flex flex-wrap gap-1.5">
-                                        <span v-for="entry in data.access.test_users" :key="entry.user_id" class="flex max-w-full items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5">
-                                            <span class="flex min-w-0 flex-col">
-                                                <span class="truncate text-[11px] font-semibold">{{ entry.nickname || entry.username }}</span>
-                                                <span class="truncate text-[9.5px] text-muted-foreground">账户 {{ entry.user_id }} · @{{ entry.username }}</span>
-                                            </span>
-                                            <button type="button" class="icon-button text-destructive" :disabled="pending" :aria-label="'移除测试访问 ' + entry.username" title="移除" @click="removeTestUser(entry)"><X :size="12" aria-hidden="true" /></button>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <span
+                                        v-for="entry in accessSummary.data.value?.direct_assignments"
+                                        :key="entry.target.kind + ':' + entry.target.id"
+                                        class="flex max-w-full items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5"
+                                    >
+                                        <span class="flex min-w-0 flex-col">
+                                            <span class="truncate text-[11px] font-semibold">{{ entry.label }}</span>
+                                            <span class="truncate text-[9.5px] text-muted-foreground">{{ entry.secondary }}</span>
                                         </span>
-                                        <span v-if="!data.access.test_users.length" class="text-[11px] text-muted-foreground">尚未添加测试账户</span>
-                                    </div>
-                                </div>
-                                <form class="flex flex-wrap items-end gap-3 border-t border-border pt-4" @submit.prevent="assign">
-                                    <UiFormField id="assign-kind" label="对象类型" class="w-32">
-                                        <select id="assign-kind" v-model="assignment.kind" class="ui-select"><option value="user">账户</option><option value="group">用户组</option></select>
-                                    </UiFormField>
-                                    <UiFormField id="assign-id" label="搜索并选择对象" class="min-w-[220px] flex-1">
-                                        <EntityPicker
-                                            id="assign-id"
-                                            :model-value="assignment.target"
-                                            :selected-label="assignment.targetLabel"
-                                            :selected-secondary="assignment.targetSecondary"
-                                            :load="loadAssignmentOptions"
-                                            :placeholder="assignment.kind === 'group' ? '搜索用户组名称…' : '搜索账户名称或用户名…'"
-                                            :disabled="pending"
-                                            @update:model-value="(value) => { if (value === null) clearAssignmentTarget() }"
-                                            @select="chooseAssignmentTarget"
-                                        />
-                                    </UiFormField>
-                                    <label class="checkbox-field mb-2"><input id="assign-present" v-model="assignment.present" type="checkbox" /><span>授予生产访问（取消为移除）</span></label>
-                                    <UiButton type="submit" :disabled="pending" :loading="pending">更新明确分配</UiButton>
-                                </form>
-                                <div v-if="env?.kind === 'development'" class="flex flex-wrap items-end gap-3 border-t border-border pt-4">
-                                    <UiFormField id="test-user" label="开发测试账户" class="min-w-[220px] flex-1">
-                                        <EntityPicker
-                                            id="test-user"
-                                            :model-value="testUser"
-                                            :selected-label="testUserLabel"
-                                            :selected-secondary="testUserSecondary"
-                                            :load="loadAccountOptionsForTest"
-                                            placeholder="搜索测试账户名称或用户名…"
-                                            :disabled="pending"
-                                            @update:model-value="(value) => { if (value === null) clearTestUser() }"
-                                            @select="chooseTestUser"
-                                        />
-                                    </UiFormField>
-                                    <UiButton :disabled="pending || !testUser" :loading="pending" @click="test(true)">添加测试访问</UiButton>
+                                    </span>
+                                    <span v-if="!accessSummary.data.value?.direct_assignments.length" class="text-[11px] text-muted-foreground">尚未明确分配。</span>
                                 </div>
                             </div>
                         </section>
@@ -797,5 +750,12 @@ const envStatus = computed(() => {
                 </section>
             </div>
         </DataState>
+
+        <CredentialHandoffDrawer
+            :open="handoffOpen"
+            :items="handoffItems"
+            @update:open="updateHandoffOpen"
+            @closed="handoffItems = []"
+        />
     </div>
 </template>

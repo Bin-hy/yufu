@@ -79,7 +79,7 @@ impl PgSecurityTransaction {
         for group in self.identity_rows("SELECT group_id FROM identity_app_assignment WHERE application_id=$1 AND group_id IS NOT NULL ORDER BY group_id", vec![application_id.into()]).await? {
             keys.push(IdentityLockKey::Group(get(&group, "group_id")?));
         }
-        let rows = self.identity_rows("SELECT e.id,e.kind,e.revision,e.lifecycle_epoch,e.active_version_id,c.client_id,c.public_client,c.secret_revision,v.id AS version_id,v.version,v.payload,vc.client_id AS candidate_client_id,av.payload AS active_payload,(SELECT p.id FROM identity_app_approval p WHERE p.environment_id=e.id AND p.status='pending' ORDER BY p.created_at DESC LIMIT 1) AS pending_approval FROM identity_app_environment e JOIN oauth_client c ON c.id=e.oauth_client_id AND c.environment_id=e.id JOIN LATERAL (SELECT * FROM identity_app_config_version v WHERE v.environment_id=e.id ORDER BY v.version DESC LIMIT 1) v ON TRUE LEFT JOIN oauth_client vc ON vc.id=v.candidate_oauth_client_id LEFT JOIN identity_app_config_version av ON av.id=e.active_version_id AND av.environment_id=e.id WHERE e.application_id=$1 ORDER BY e.kind", vec![application_id.into()]).await?;
+        let rows = self.identity_rows("SELECT e.id,e.kind,e.revision,e.lifecycle_epoch,e.active_version_id,c.client_id,c.public_client,c.secret_revision,c.client_secret_hash IS NOT NULL AND c.client_secret_hash <> '' AS secret_configured,(EXTRACT(EPOCH FROM c.update_time)*1000)::bigint AS secret_updated_at_ms,v.id AS version_id,v.version,v.payload,vc.client_id AS candidate_client_id,av.payload AS active_payload,(SELECT p.id FROM identity_app_approval p WHERE p.environment_id=e.id AND p.status='pending' ORDER BY p.created_at DESC LIMIT 1) AS pending_approval FROM identity_app_environment e JOIN oauth_client c ON c.id=e.oauth_client_id AND c.environment_id=e.id JOIN LATERAL (SELECT * FROM identity_app_config_version v WHERE v.environment_id=e.id ORDER BY v.version DESC LIMIT 1) v ON TRUE LEFT JOIN oauth_client vc ON vc.id=v.candidate_oauth_client_id LEFT JOIN identity_app_config_version av ON av.id=e.active_version_id AND av.environment_id=e.id WHERE e.application_id=$1 ORDER BY e.kind", vec![application_id.into()]).await?;
         let mut environments = Vec::new();
         for row in rows {
             let environment_id = get(&row, "id")?;
@@ -103,6 +103,10 @@ impl PgSecurityTransaction {
                     crate::domain::identity::application::ClientKind::ServerWeb
                 },
                 secret_revision: unsigned(get(&row, "secret_revision")?)?,
+                secret_configured: get(&row, "secret_configured")?,
+                secret_updated_at: Some(
+                    unsigned(get::<i64>(&row, "secret_updated_at_ms")?)? / 1000,
+                ),
                 revision: unsigned(get(&row, "revision")?)?,
                 lifecycle_epoch: unsigned(get(&row, "lifecycle_epoch")?)?,
                 active_version_id: get(&row, "active_version_id")?,
@@ -157,9 +161,9 @@ impl PgSecurityTransaction {
         after: Option<Uuid>,
         limit: u32,
     ) -> Result<Vec<ReaderSummary>, IdentityError> {
-        self.identity_rows("SELECT id,reader_id,environment_id,approved_audience,enabled,secret_revision,created_at FROM identity_introspection_reader WHERE environment_id=$1 AND ($2::uuid IS NULL OR id>$2) ORDER BY id LIMIT $3", vec![environment_id.into(),after.into(),i64::from(limit).into()]).await?
+        self.identity_rows("SELECT id,reader_id,environment_id,approved_audience,enabled,secret_revision,created_at,updated_at FROM identity_introspection_reader WHERE environment_id=$1 AND ($2::uuid IS NULL OR id>$2) ORDER BY id LIMIT $3", vec![environment_id.into(),after.into(),i64::from(limit).into()]).await?
             .into_iter().map(|row| Ok(ReaderSummary { id: get(&row,"id")?, reader_id: get(&row,"reader_id")?, environment_id: get(&row,"environment_id")?,
-                approved_audience: get(&row,"approved_audience")?, enabled: get(&row,"enabled")?, revision: unsigned(get(&row,"secret_revision")?)?, created_at: unsigned(get(&row,"created_at")?)? })).collect()
+                approved_audience: get(&row,"approved_audience")?, enabled: get(&row,"enabled")?, revision: unsigned(get(&row,"secret_revision")?)?, created_at: unsigned(get::<i64>(&row,"created_at")?)? / 1000, updated_at: unsigned(get::<i64>(&row,"updated_at")?)? / 1000 })).collect()
     }
     pub(crate) async fn identity_operation_receipt_by_id(
         &self,

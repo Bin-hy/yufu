@@ -217,7 +217,7 @@ pub struct ConsoleAccount {
     pub developer_enabled: bool,
     pub revision: u64,
 }
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ConsoleAudit {
     pub id: Uuid,
     pub request_id: Uuid,
