@@ -1,6 +1,6 @@
 use super::account::{AccountSnapshot, SecretDigest, ensure_enabled};
 use super::admission::ManagedAdmission;
-use super::application::{ExactRedirectUri, IdentityScopeSet};
+use super::application::{IdentityScopeSet, ResolvedRedirectUri};
 use super::error::IdentityError;
 use auth::security::identity::{PrincipalKind, PrincipalRef};
 use uuid::Uuid;
@@ -299,7 +299,7 @@ pub struct ConsentSummary {
     pub scopes: IdentityScopeSet,
 }
 pub struct ValidatedAuthorizationResponse {
-    pub(crate) redirect_uri: ExactRedirectUri,
+    pub(crate) redirect_uri: ResolvedRedirectUri,
     pub(crate) code: super::account::IssuedSecret,
     pub(crate) state: String,
 }
@@ -314,7 +314,7 @@ impl ValidatedAuthorizationResponse {
 }
 #[derive(Debug, Clone)]
 pub struct ValidatedAuthorizationError {
-    pub(crate) redirect_uri: ExactRedirectUri,
+    pub(crate) redirect_uri: ResolvedRedirectUri,
     pub(crate) error: &'static str,
     pub(crate) state: Option<String>,
 }
@@ -473,12 +473,8 @@ mod tests {
 
     #[test]
     fn test_authorization_redirect_encodes_state_and_preserves_registered_query() {
-        use crate::domain::identity::application::AppEnvironmentKind;
-        let redirect = ExactRedirectUri::parse(
-            "https://app.example/cb?channel=one",
-            AppEnvironmentKind::Production,
-        )
-        .unwrap();
+        use crate::domain::identity::application::ResolvedRedirectUri;
+        let redirect = ResolvedRedirectUri::trusted("https://app.example/cb?channel=one");
         let response = ValidatedAuthorizationResponse {
             redirect_uri: redirect.clone(),
             code: super::super::account::IssuedSecret::from_entropy([7; 32]),

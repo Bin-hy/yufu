@@ -392,3 +392,84 @@ async fn identity_protocol_logout_confirmation_quota_and_expiry_do_not_revoke() 
     ));
     f.close().await;
 }
+
+fn native_logout_config(
+    environment: yufu::domain::identity::application::AppEnvironmentKind,
+) -> yufu::domain::identity::application::EnvironmentConfig {
+    config_with(
+        environment,
+        yufu::domain::identity::application::ClientKind::Native,
+        false,
+        |input| {
+            input.redirect_uris = vec!["http://127.0.0.1/cb".into()];
+            input.post_logout_redirect_uris = vec!["http://127.0.0.1/bye".into()];
+        },
+    )
+}
+
+#[tokio::test]
+async fn native_loopback_logout_accepts_runtime_port_and_rejects_path_change() {
+    use yufu::domain::identity::application::{AppEnvironmentKind, ClientKind};
+    let f = IdentityFixture::start().await;
+    let a = app_with_configs(
+        &f,
+        "native-logout",
+        ClientKind::Native,
+        native_logout_config(AppEnvironmentKind::Development),
+        native_logout_config(AppEnvironmentKind::Production),
+    )
+    .await;
+    let (_, secret) = center_secret(&f, a.owner).await;
+    let s = LogoutService::new(
+        Arc::new(repository(&f)),
+        f.clock.clone(),
+        f.signer.clone(),
+        f.config.clone(),
+    );
+    let binding = IssuedSecret::from_entropy([23; 32]).into_response();
+    let digest = yufu::domain::identity::account::SecretDigest::of(&binding);
+    let e = write_evidence(&f, Some(&secret), &binding);
+    let runtime = "http://127.0.0.1:53421/bye";
+    let start = s
+        .start(
+            Some(&secret),
+            digest.clone(),
+            LogoutRequest {
+                client_id: Some("native-logout-dev".into()),
+                id_token_hint: None,
+                post_logout_redirect_uri: Some(runtime.into()),
+                state: Some("native-logout-state".into()),
+            },
+            &budget(&f),
+        )
+        .await
+        .unwrap();
+    let LogoutStart::Confirmation { flow, proof, .. } = start else {
+        panic!("confirmation")
+    };
+    let proof = proof.into_response();
+    let result = s
+        .confirm(&e, flow.id, &proof, Uuid::new_v4(), &budget(&f))
+        .await
+        .unwrap();
+    let url = reqwest::Url::parse(result.redirect.as_ref().unwrap()).unwrap();
+    assert_eq!(url.host_str(), Some("127.0.0.1"));
+    assert_eq!(url.port(), Some(53421));
+    assert_eq!(url.path(), "/bye");
+    assert!(matches!(
+        s.start(
+            Some(&secret),
+            digest,
+            LogoutRequest {
+                client_id: Some("native-logout-dev".into()),
+                id_token_hint: None,
+                post_logout_redirect_uri: Some("http://127.0.0.1:53421/bye/other".into()),
+                state: None,
+            },
+            &budget(&f),
+        )
+        .await,
+        Err(IdentityError::InvalidInput)
+    ));
+    f.close().await;
+}

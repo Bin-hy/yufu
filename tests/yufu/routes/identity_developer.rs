@@ -520,3 +520,80 @@ async fn identity_developer_app_detail_reports_secret_status_in_epoch_seconds() 
         }
     }
 }
+
+fn native_request(key: &str) -> CreateApplication {
+    let development = config_with(
+        AppEnvironmentKind::Development,
+        ClientKind::Native,
+        false,
+        |input| {
+            input.redirect_uris = vec!["http://127.0.0.1/cb".into()];
+            input.post_logout_redirect_uris = vec!["http://127.0.0.1/bye".into()];
+        },
+    )
+    .to_input();
+    let production = config_with(
+        AppEnvironmentKind::Production,
+        ClientKind::Native,
+        false,
+        |input| {
+            input.redirect_uris = vec!["http://127.0.0.1/cb".into()];
+            input.post_logout_redirect_uris = vec!["http://127.0.0.1/bye".into()];
+        },
+    )
+    .to_input();
+    CreateApplication {
+        app_key: key.into(),
+        name: "Native application".into(),
+        description: None,
+        third_party: false,
+        development,
+        production,
+    }
+}
+
+#[tokio::test]
+async fn native_application_registration_has_no_secret_and_rejects_origins() {
+    let f = IdentityFixture::start().await;
+    let mut cookies = BrowserCookies::default();
+    let csrf = http_login(&f, &mut cookies).await;
+    enable_developer(&f).await;
+    let response = write(&f, &cookies, &csrf, "/developer/apps")
+        .header("idempotency-key", "native-register")
+        .json(&native_request("native-app"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let registered: Value = response.json().await.unwrap();
+    assert_eq!(registered["secrets"], json!([]));
+    let app = registered["application_id"].as_i64().unwrap();
+    let detail: Value = f
+        .client
+        .get(format!("{}/api/v1/developer/apps/{app}", f.base_url))
+        .header("cookie", cookies.header())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let environments = detail["environments"].as_array().unwrap();
+    assert_eq!(environments.len(), 2);
+    for environment in environments {
+        assert_eq!(environment["primary_client_kind"], "native");
+        assert_eq!(environment["secret_configured"], false);
+    }
+    let mut rejected = native_request("native-app-origins");
+    rejected.development.browser_origins = vec!["http://127.0.0.1".into()];
+    let response = write(&f, &cookies, &csrf, "/developer/apps")
+        .header("idempotency-key", "native-register-origins")
+        .json(&rejected)
+        .send()
+        .await
+        .unwrap();
+    assert!(!response.status().is_success());
+    f.close().await;
+}

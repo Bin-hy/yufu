@@ -7,7 +7,7 @@ use crate::{
     config::Config,
     domain::identity::{
         account::{IssuedSecret, SecretDigest},
-        application::{ClientKind, ConsentPolicy, ExactRedirectUri},
+        application::{ConsentPolicy, ResolvedRedirectUri},
         authorization::{AuthorizationParameters, AuthorizationRequest},
         error::IdentityError,
         session::*,
@@ -155,9 +155,7 @@ impl AuthorizationService {
                 .authorization_target(&request.client_id, root.as_ref().map(|r| r.user_id))
                 .await?;
             verify_version(&flow, &target)?;
-            if target.config.client_kind == ClientKind::BrowserSpa
-                && request.code_challenge.is_none()
-            {
+            if target.config.client_kind.requires_pkce() && request.code_challenge.is_none() {
                 return Err(IdentityError::InvalidInput);
             }
             trusted_redirect(&target, &parameters)?;
@@ -319,7 +317,7 @@ impl IdentityUnitOfWork for AuthorizationUnit<'_> {
                 ));
             }
         };
-        if target.config.client_kind == ClientKind::BrowserSpa && request.code_challenge.is_none() {
+        if target.config.client_kind.requires_pkce() && request.code_challenge.is_none() {
             return Ok(protocol_error(
                 redirect,
                 Some(request.state),
@@ -561,7 +559,7 @@ impl AuthorizationUnit<'_> {
         admission: crate::domain::identity::admission::ManagedAdmission,
         root: &BrowserSessionSnapshot,
         parameters: AuthorizationParameters,
-        redirect: ExactRedirectUri,
+        redirect: ResolvedRedirectUri,
     ) -> Result<AuthorizationResult, IdentityError> {
         let request = parameters.validate()?;
         let code = IssuedSecret::from_entropy(self.code_entropy);
@@ -639,7 +637,7 @@ impl AuthorizationUnit<'_> {
     }
 }
 fn protocol_error(
-    redirect_uri: ExactRedirectUri,
+    redirect_uri: ResolvedRedirectUri,
     state: Option<String>,
     error: &'static str,
 ) -> AuthorizationResult {
@@ -655,17 +653,10 @@ fn protocol_error(
 fn trusted_redirect(
     target: &AuthorizationTarget,
     parameters: &AuthorizationParameters,
-) -> Result<ExactRedirectUri, IdentityError> {
+) -> Result<ResolvedRedirectUri, IdentityError> {
     target
         .config
-        .redirect_uris
-        .iter()
-        .find(|uri| {
-            parameters
-                .redirect_uri()
-                .is_ok_and(|value| uri.matches(value))
-        })
-        .cloned()
+        .resolve_redirect(parameters.redirect_uri()?)
         .ok_or(IdentityError::InvalidInput)
 }
 fn verify_version(

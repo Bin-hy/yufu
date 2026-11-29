@@ -7,7 +7,7 @@ use yufu::service::identity::repository::IdentityRepository;
 use yufu::{
     domain::identity::{
         account::{IssuedSecret, SecretDigest},
-        application::ClientKind,
+        application::{AppEnvironmentKind, ClientKind, EnvironmentConfig},
         authorization::AuthorizationParameters,
         error::IdentityError,
         session::AuthorizationOutcome,
@@ -618,6 +618,212 @@ async fn identity_authorization_sso_reuses_root_and_consent_with_independent_rp_
         )
         .await
         .is_err()
+    );
+    f.close().await;
+}
+
+const NATIVE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const NATIVE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+fn native_config(environment: AppEnvironmentKind) -> EnvironmentConfig {
+    config_with(environment, ClientKind::Native, false, |input| {
+        input.redirect_uris = vec!["http://127.0.0.1/cb".into()];
+        input.post_logout_redirect_uris = vec!["http://127.0.0.1/bye".into()];
+    })
+}
+
+fn native_parameters(client: &str, redirect_uri: &str, pkce: bool) -> AuthorizationParameters {
+    let mut uri = reqwest::Url::parse("https://identity.example/oidc/authorize").unwrap();
+    let mut query = uri.query_pairs_mut();
+    query.extend_pairs([
+        ("client_id", client),
+        ("redirect_uri", redirect_uri),
+        ("response_type", "code"),
+        ("scope", "openid profile"),
+        ("state", "native-state"),
+        ("nonce", "native-nonce"),
+    ]);
+    if pkce {
+        query.extend_pairs([
+            ("code_challenge", NATIVE_CHALLENGE),
+            ("code_challenge_method", "S256"),
+        ]);
+    }
+    drop(query);
+    AuthorizationParameters::parse(uri.query().unwrap()).unwrap()
+}
+
+async fn native_app(f: &IdentityFixture, key: &str) -> AppSeed {
+    app_with_configs(
+        f,
+        key,
+        ClientKind::Native,
+        native_config(AppEnvironmentKind::Development),
+        native_config(AppEnvironmentKind::Production),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn native_loopback_dynamic_port_completes_code_exchange() {
+    let f = IdentityFixture::start().await;
+    let a = native_app(&f, "native-dynamic").await;
+    let (_, secret) = center_secret(&f, a.owner).await;
+    let browser = browser();
+    let svc = service(&f);
+    let runtime = "http://127.0.0.1:53421/cb";
+    let (id, proof) = pending(
+        svc.authorize(
+            native_parameters("native-dynamic-dev", runtime, true),
+            &SecretDigest::of(&browser),
+            Some(&secret),
+            Uuid::new_v4(),
+            &budget(&f),
+        )
+        .await
+        .unwrap(),
+    );
+    let url = redirect(
+        svc.complete(
+            AuthorizationFlowProof { id, proof: &proof },
+            &write_evidence(&f, Some(&secret), &browser),
+            true,
+            Uuid::new_v4(),
+            &budget(&f),
+        )
+        .await
+        .unwrap(),
+    );
+    assert_eq!(url.host_str(), Some("127.0.0.1"));
+    assert_eq!(url.port(), Some(53421));
+    assert_eq!(field(&url, "state").as_deref(), Some("native-state"));
+    assert!(field(&url, "error").is_none());
+    assert_eq!(
+        scalar(
+            &f,
+            &format!(
+                "SELECT COUNT(*)::bigint AS value FROM oauth_authorization_code WHERE redirect_uri='{runtime}'"
+            )
+        )
+        .await,
+        1
+    );
+    let code = SecretToken::new(field(&url, "code").unwrap()).unwrap();
+    let verifier = SecretToken::new(NATIVE_VERIFIER.into()).unwrap();
+    let issued = super::identity_token::protocol(&f, f.signer.clone())
+        .exchange(
+            CodeExchangeRequest {
+                code: &code,
+                client_id: "native-dynamic-dev",
+                client_secret: None,
+                redirect_uri: Some(runtime),
+                code_verifier: Some(&verifier),
+            },
+            Uuid::new_v4(),
+            &budget(&f),
+        )
+        .await
+        .unwrap();
+    assert_eq!(issued.scope, "openid profile");
+    f.close().await;
+}
+
+#[tokio::test]
+async fn native_loopback_rejects_component_changes_and_missing_pkce() {
+    let f = IdentityFixture::start().await;
+    let a = native_app(&f, "native-reject").await;
+    let (_, secret) = center_secret(&f, a.owner).await;
+    let browser_digest = SecretDigest::of(&browser());
+    let svc = service(&f);
+    for uri in [
+        "http://127.0.0.1:53421/cb/extra",
+        "http://127.0.0.1:53421/cb?x=1",
+        "http://127.0.0.2:53421/cb",
+    ] {
+        assert!(
+            svc.authorize(
+                native_parameters("native-reject-dev", uri, true),
+                &browser_digest,
+                Some(&secret),
+                Uuid::new_v4(),
+                &budget(&f),
+            )
+            .await
+            .is_err(),
+            "{uri} must be rejected"
+        );
+    }
+    let url = redirect(
+        svc.authorize(
+            native_parameters("native-reject-dev", "http://127.0.0.1:53421/cb", false),
+            &browser_digest,
+            Some(&secret),
+            Uuid::new_v4(),
+            &budget(&f),
+        )
+        .await
+        .unwrap(),
+    );
+    assert_eq!(field(&url, "error").as_deref(), Some("invalid_request"));
+    assert_eq!(url.port(), Some(53421));
+    assert_eq!(
+        scalar(
+            &f,
+            "SELECT COUNT(*)::bigint AS value FROM identity_authorization_flow"
+        )
+        .await,
+        0
+    );
+    f.close().await;
+}
+
+#[tokio::test]
+async fn native_loopback_token_exchange_requires_matching_redirect_uri() {
+    let f = IdentityFixture::start().await;
+    let a = native_app(&f, "native-token").await;
+    let (_, secret) = center_secret(&f, a.owner).await;
+    let browser = browser();
+    let svc = service(&f);
+    let runtime = "http://127.0.0.1:53421/cb";
+    let (id, proof) = pending(
+        svc.authorize(
+            native_parameters("native-token-dev", runtime, true),
+            &SecretDigest::of(&browser),
+            Some(&secret),
+            Uuid::new_v4(),
+            &budget(&f),
+        )
+        .await
+        .unwrap(),
+    );
+    let url = redirect(
+        svc.complete(
+            AuthorizationFlowProof { id, proof: &proof },
+            &write_evidence(&f, Some(&secret), &browser),
+            true,
+            Uuid::new_v4(),
+            &budget(&f),
+        )
+        .await
+        .unwrap(),
+    );
+    let code = SecretToken::new(field(&url, "code").unwrap()).unwrap();
+    let verifier = SecretToken::new(NATIVE_VERIFIER.into()).unwrap();
+    assert!(
+        super::identity_token::protocol(&f, f.signer.clone())
+            .exchange(
+                CodeExchangeRequest {
+                    code: &code,
+                    client_id: "native-token-dev",
+                    client_secret: None,
+                    redirect_uri: Some("http://127.0.0.1:53422/cb"),
+                    code_verifier: Some(&verifier),
+                },
+                Uuid::new_v4(),
+                &budget(&f),
+            )
+            .await
+            .is_err()
     );
     f.close().await;
 }

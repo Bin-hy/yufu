@@ -1,5 +1,5 @@
 import type { Page } from '@/pages/account/api/type'
-export type ClientKind = 'server_web' | 'browser_spa'
+export type ClientKind = 'server_web' | 'browser_spa' | 'native'
 export interface EnvironmentConfig { launch_url?: string | null; launch_description?: string | null; client_kind: ClientKind; redirect_uris: string[]; post_logout_redirect_uris: string[]; browser_origins: string[]; access_audience: string; identity_scopes: string; consent_policy: 'user_consent' | 'enterprise_preconsent'; logout_capability: 'backchannel_and_online' | 'online' | 'local_only'; backchannel_logout_uri: string | null }
 export interface Environment { environment_id: string; kind: 'development' | 'production'; client_id: string; primary_client_kind: ClientKind; secret_revision: number; secret_configured: boolean; secret_updated_at: number | null; revision: number; lifecycle_epoch: number; active_version_id: string | null; latest: { version_id: string; version: number; config: EnvironmentConfig; candidate_client_id: string | null }; active_config: EnvironmentConfig | null; pending_approval: string | null }
 export interface ApplicationMember { user_id: number; member_role: string; username?: string; nickname?: string }

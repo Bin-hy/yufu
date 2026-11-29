@@ -97,11 +97,7 @@ impl PgSecurityTransaction {
                 environment_id,
                 kind,
                 client_id: get(&row, "client_id")?,
-                primary_client_kind: if get::<bool>(&row, "public_client")? {
-                    crate::domain::identity::application::ClientKind::BrowserSpa
-                } else {
-                    crate::domain::identity::application::ClientKind::ServerWeb
-                },
+                primary_client_kind: config.client_kind,
                 secret_revision: unsigned(get(&row, "secret_revision")?)?,
                 secret_configured: get(&row, "secret_configured")?,
                 secret_updated_at: Some(

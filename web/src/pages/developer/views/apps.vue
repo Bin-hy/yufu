@@ -296,7 +296,7 @@ function environmentErrors(environment: 'development' | 'production') {
 const developmentErrors = computed(() => environmentErrors('development'))
 const productionErrors = computed(() => environmentErrors('production'))
 const clientKindLabel = (kind: Registration['development']['client_kind']) =>
-    kind === 'browser_spa' ? '浏览器 SPA' : '服务端 Web'
+    kind === 'browser_spa' ? '浏览器 SPA' : kind === 'native' ? '桌面/CLI 原生' : '服务端 Web'
 const uriList = (values: string[], emptyText: string) =>
     values.length ? values.join('；') : emptyText
 
@@ -462,7 +462,7 @@ onScopeDispose(onSessionReset(clearReceiptSecrets))
                 <div v-else class="rounded-xl border border-border bg-muted/25 p-3">
                     <p class="text-[11.5px] font-semibold">无 OIDC 客户端密钥</p>
                     <p class="mt-1 text-[11px] text-muted-foreground">
-                        浏览器 SPA 使用 S256 PKCE，不持有客户端密钥。如后端需要校验访问令牌，请创建 API 内省凭据。
+                        浏览器 SPA 与桌面/CLI 原生客户端使用 S256 PKCE，不持有客户端密钥。如后端需要校验访问令牌，请创建 API 内省凭据。
                     </p>
                 </div>
                 <div class="rounded-xl border border-border p-3">

@@ -29,8 +29,12 @@ pub enum AppEnvironmentKind {
 pub enum ClientKind {
     ServerWeb,
     BrowserSpa,
+    Native,
 }
 impl ClientKind {
+    pub fn requires_pkce(self) -> bool {
+        matches!(self, Self::BrowserSpa | Self::Native)
+    }
     pub fn permits_introspection_reader(self) -> bool {
         matches!(self, Self::ServerWeb | Self::BrowserSpa)
     }
@@ -77,7 +81,7 @@ impl LaunchUrl {
     }
 }
 
-fn parse_http_uri(value: &str, environment: AppEnvironmentKind) -> Result<Url, IdentityError> {
+fn parse_uri_syntax(value: &str) -> Result<Url, IdentityError> {
     if value.is_empty()
         || value.len() > 2048
         || value.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -99,14 +103,49 @@ fn parse_http_uri(value: &str, environment: AppEnvironmentKind) -> Result<Url, I
     {
         return Err(IdentityError::InvalidInput);
     }
-    let loopback = match uri.host() {
+    Ok(uri)
+}
+
+fn is_loopback_host(host: Option<Host<&str>>) -> bool {
+    match host {
         Some(Host::Domain("localhost")) => true,
         Some(Host::Ipv4(address)) => address.is_loopback(),
         Some(Host::Ipv6(address)) => address.is_loopback(),
         _ => false,
-    };
+    }
+}
+
+fn parse_http_uri(value: &str, environment: AppEnvironmentKind) -> Result<Url, IdentityError> {
+    let uri = parse_uri_syntax(value)?;
     if uri.scheme() != "https"
-        && !(environment == AppEnvironmentKind::Development && uri.scheme() == "http" && loopback)
+        && !(environment == AppEnvironmentKind::Development
+            && uri.scheme() == "http"
+            && is_loopback_host(uri.host()))
+    {
+        return Err(IdentityError::InvalidInput);
+    }
+    Ok(uri)
+}
+
+fn parse_redirect_uri(
+    value: &str,
+    environment: AppEnvironmentKind,
+    client_kind: ClientKind,
+) -> Result<Url, IdentityError> {
+    let uri = parse_uri_syntax(value)?;
+    if uri.scheme() == "https" {
+        return Ok(uri);
+    }
+    if uri.scheme() != "http" || !is_loopback_host(uri.host()) {
+        return Err(IdentityError::InvalidInput);
+    }
+    if environment != AppEnvironmentKind::Development && client_kind != ClientKind::Native {
+        return Err(IdentityError::InvalidInput);
+    }
+    let localhost = matches!(uri.host(), Some(Host::Domain("localhost")));
+    if client_kind == ClientKind::Native
+        && environment == AppEnvironmentKind::Production
+        && localhost
     {
         return Err(IdentityError::InvalidInput);
     }
@@ -117,9 +156,10 @@ impl ExactRedirectUri {
     pub fn parse(
         value: impl Into<String>,
         environment: AppEnvironmentKind,
+        client_kind: ClientKind,
     ) -> Result<Self, IdentityError> {
         let value = value.into();
-        parse_http_uri(&value, environment)?;
+        parse_redirect_uri(&value, environment, client_kind)?;
         Ok(Self(value))
     }
     pub fn as_str(&self) -> &str {
@@ -128,11 +168,42 @@ impl ExactRedirectUri {
     pub fn matches(&self, candidate: &str) -> bool {
         self.0 == candidate
     }
+    /// Only applies when the registered value is `http` on a loopback host.
+    /// Compares scheme, host, path and query; the port is ignored.
+    pub fn matches_loopback(&self, candidate: &str) -> bool {
+        let Ok(registered) = Url::parse(&self.0) else {
+            return false;
+        };
+        if registered.scheme() != "http" || !is_loopback_host(registered.host()) {
+            return false;
+        }
+        let Ok(candidate) = parse_uri_syntax(candidate) else {
+            return false;
+        };
+        candidate.scheme() == "http"
+            && is_loopback_host(candidate.host())
+            && registered.host() == candidate.host()
+            && registered.path() == candidate.path()
+            && registered.query() == candidate.query()
+    }
     fn origin(&self) -> Result<String, IdentityError> {
         Ok(Url::parse(&self.0)
             .map_err(|_| IdentityError::InvalidInput)?
             .origin()
             .ascii_serialization())
+    }
+}
+
+/// A redirect target resolved from a request and verified against the
+/// registered allowlist. It carries the runtime value, including any port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRedirectUri(String);
+impl ResolvedRedirectUri {
+    pub(crate) fn trusted(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -295,12 +366,12 @@ impl EnvironmentConfigInput {
         let redirect_uris = self
             .redirect_uris
             .into_iter()
-            .map(|s| ExactRedirectUri::parse(s, environment))
+            .map(|s| ExactRedirectUri::parse(s, environment, self.client_kind))
             .collect::<Result<Vec<_>, _>>()?;
         let post_logout_redirect_uris = self
             .post_logout_redirect_uris
             .into_iter()
-            .map(|s| ExactRedirectUri::parse(s, environment))
+            .map(|s| ExactRedirectUri::parse(s, environment, self.client_kind))
             .collect::<Result<Vec<_>, _>>()?;
         let browser_origins = self
             .browser_origins
@@ -408,13 +479,23 @@ impl EnvironmentConfig {
             .map_err(|_| IdentityError::DependencyUnavailable)?
             .validate(environment, activation)
     }
+    fn redirect_matches(&self, uri: &ExactRedirectUri, value: &str) -> bool {
+        uri.matches(value)
+            || (self.client_kind == ClientKind::Native && uri.matches_loopback(value))
+    }
     pub fn accepts_redirect(&self, value: &str) -> bool {
-        self.redirect_uris.iter().any(|uri| uri.matches(value))
+        self.redirect_uris
+            .iter()
+            .any(|uri| self.redirect_matches(uri, value))
     }
     pub fn accepts_logout_redirect(&self, value: &str) -> bool {
         self.post_logout_redirect_uris
             .iter()
-            .any(|uri| uri.matches(value))
+            .any(|uri| self.redirect_matches(uri, value))
+    }
+    pub fn resolve_redirect(&self, value: &str) -> Option<ResolvedRedirectUri> {
+        self.accepts_redirect(value)
+            .then(|| ResolvedRedirectUri::trusted(value))
     }
     pub fn accepts_origin(&self, value: &str) -> bool {
         self.client_kind == ClientKind::BrowserSpa
@@ -632,13 +713,17 @@ mod tests {
             "https://app.example/\\evil",
         ] {
             assert!(
-                ExactRedirectUri::parse(uri, AppEnvironmentKind::Production).is_err(),
+                ExactRedirectUri::parse(uri, AppEnvironmentKind::Production, ClientKind::ServerWeb)
+                    .is_err(),
                 "{uri}"
             );
         }
-        let uri =
-            ExactRedirectUri::parse("https://app.example/cb?x=1", AppEnvironmentKind::Production)
-                .unwrap();
+        let uri = ExactRedirectUri::parse(
+            "https://app.example/cb?x=1",
+            AppEnvironmentKind::Production,
+            ClientKind::ServerWeb,
+        )
+        .unwrap();
         assert!(uri.matches("https://app.example/cb?x=1"));
         assert!(!uri.matches("https://app.example/cb?x=2"));
         assert!(!uri.matches("https://APP.example/cb?x=1"));
@@ -653,7 +738,12 @@ mod tests {
             "https://app.example/cb",
         ] {
             assert!(
-                ExactRedirectUri::parse(uri, AppEnvironmentKind::Development).is_ok(),
+                ExactRedirectUri::parse(
+                    uri,
+                    AppEnvironmentKind::Development,
+                    ClientKind::ServerWeb
+                )
+                .is_ok(),
                 "{uri}"
             );
         }
@@ -663,10 +753,139 @@ mod tests {
             "http://192.168.1.1/cb",
         ] {
             assert!(
-                ExactRedirectUri::parse(uri, AppEnvironmentKind::Development).is_err(),
+                ExactRedirectUri::parse(
+                    uri,
+                    AppEnvironmentKind::Development,
+                    ClientKind::ServerWeb
+                )
+                .is_err(),
                 "{uri}"
             );
         }
+    }
+
+    fn redirect_config(
+        kind: ClientKind,
+        environment: AppEnvironmentKind,
+        value: &str,
+        origins: &[&str],
+    ) -> EnvironmentConfig {
+        let mut draft = input();
+        draft.client_kind = kind;
+        draft.redirect_uris = vec![value.into()];
+        draft.post_logout_redirect_uris = vec![value.into()];
+        draft.browser_origins = origins.iter().map(|origin| (*origin).into()).collect();
+        draft.validate(environment, true).unwrap()
+    }
+
+    #[test]
+    fn test_client_kind_capabilities() {
+        assert!(ClientKind::Native.requires_pkce());
+        assert!(ClientKind::BrowserSpa.requires_pkce());
+        assert!(!ClientKind::ServerWeb.requires_pkce());
+        assert!(!ClientKind::Native.permits_introspection_reader());
+    }
+
+    #[test]
+    fn test_native_loopback_registration_rules() {
+        for uri in [
+            "http://127.0.0.1/cb",
+            "http://[::1]/cb",
+            "http://127.0.0.2:4000/cb",
+            "https://127.0.0.1/cb",
+        ] {
+            assert!(
+                ExactRedirectUri::parse(uri, AppEnvironmentKind::Production, ClientKind::Native)
+                    .is_ok(),
+                "{uri}"
+            );
+        }
+        for uri in [
+            "http://localhost/cb",
+            "http://10.0.0.1/cb",
+            "http://app.example/cb",
+            "https://app.example/*",
+        ] {
+            assert!(
+                ExactRedirectUri::parse(uri, AppEnvironmentKind::Production, ClientKind::Native)
+                    .is_err(),
+                "{uri}"
+            );
+        }
+        assert!(
+            ExactRedirectUri::parse(
+                "http://localhost:4000/cb",
+                AppEnvironmentKind::Development,
+                ClientKind::Native
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn test_native_loopback_matches_any_port_and_resolves_runtime_uri() {
+        let config = redirect_config(
+            ClientKind::Native,
+            AppEnvironmentKind::Production,
+            "http://127.0.0.1/cb",
+            &[],
+        );
+        assert!(config.accepts_redirect("http://127.0.0.1/cb"));
+        assert!(config.accepts_redirect("http://127.0.0.1:53421/cb"));
+        for uri in [
+            "http://127.0.0.1:53421/cb/extra",
+            "http://127.0.0.1:53421/cb?x=1",
+            "http://127.0.0.2:53421/cb",
+            "https://127.0.0.1:53421/cb",
+            "http://user@127.0.0.1:53421/cb",
+            "http://127.0.0.1:53421/cb#frag",
+        ] {
+            assert!(!config.accepts_redirect(uri), "{uri}");
+        }
+        assert_eq!(
+            config
+                .resolve_redirect("http://127.0.0.1:53421/cb")
+                .unwrap()
+                .as_str(),
+            "http://127.0.0.1:53421/cb"
+        );
+        assert!(
+            config
+                .resolve_redirect("http://127.0.0.2:53421/cb")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn test_loopback_port_agnostic_only_for_native_http() {
+        let spa = redirect_config(
+            ClientKind::BrowserSpa,
+            AppEnvironmentKind::Development,
+            "http://127.0.0.1/cb",
+            &["http://127.0.0.1"],
+        );
+        assert!(!spa.accepts_redirect("http://127.0.0.1:53421/cb"));
+        let https = redirect_config(
+            ClientKind::Native,
+            AppEnvironmentKind::Production,
+            "https://127.0.0.1/cb",
+            &[],
+        );
+        assert!(https.accepts_redirect("https://127.0.0.1/cb"));
+        assert!(!https.accepts_redirect("https://127.0.0.1:53421/cb"));
+    }
+
+    #[test]
+    fn test_native_config_rejects_browser_origins() {
+        let mut draft = input();
+        draft.client_kind = ClientKind::Native;
+        draft.redirect_uris = vec!["http://127.0.0.1/cb".into()];
+        draft.browser_origins = vec!["http://127.0.0.1".into()];
+        assert!(
+            draft
+                .validate(AppEnvironmentKind::Production, true)
+                .is_err()
+        );
     }
 
     #[test]
