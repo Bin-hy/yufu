@@ -379,21 +379,17 @@ async function assignGroup(
   appId: number,
   groupId: string,
 ): Promise<void> {
-  await page.goto(cfg.opOrigin + `/admin/apps/${appId}`)
-  await page.locator('#detail-environment').waitFor({ state: 'visible' })
-  await page.selectOption('#assign-kind', 'group')
-  await selectSearchOption(page, '#assign-id', groupId, groupId)
-  // Anchored on the input id, not the visible copy: the surrounding wording
-  // changed once already and a label-based selector turns that into a timeout.
-  const present = page.locator('#assign-present')
-  if (!(await present.isChecked())) await present.check()
+  await page.goto(cfg.opOrigin + `/admin/access/apps/${appId}`)
+  await page.getByRole('button', { name: '添加用户组' }).waitFor({ state: 'visible' })
+  await page.getByRole('button', { name: '添加用户组' }).click()
+  await selectSearchOption(page, '#access-app-target-search', groupId, groupId)
   const responsePromise = page.waitForResponse(
     (response) =>
-      response.url() === cfg.opOrigin + `/api/v1/admin/apps/${appId}/assignments` &&
+      response.url() === cfg.opOrigin + '/api/v1/admin/access/assignments' &&
       response.request().method() === 'PATCH',
     { timeout: 30_000 },
   )
-  await page.getByRole('button', { name: '更新明确分配' }).click()
+  await page.getByRole('button', { name: /添加 1 个用户组/ }).click()
   await json(await responsePromise)
   await waitForTextContaining(page.getByText(`用户组 ${groupId}`), `用户组 ${groupId}`)
 }

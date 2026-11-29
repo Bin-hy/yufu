@@ -16,6 +16,7 @@ declare module 'vue-router' {
         workspace?: boolean
         tabIdentity?: 'route' | 'params'
         tabParamKeys?: string[]
+        tabKey?: string
         persistQueryKeys?: string[]
         breadcrumb?: string[]
     }

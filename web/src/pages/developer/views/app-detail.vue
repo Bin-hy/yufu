@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { Copy, KeyRound, RefreshCw, ShieldCheck, Users, X } from '@lucide/vue'
+import { Copy, KeyRound, RefreshCw, ShieldCheck, Users } from '@lucide/vue'
 import { usePageContext } from '@/workspace/page-context'
 import { useUserStore } from '@/pinia/stores/user'
 import { useAsyncQuery } from '@/composables/use-async-query'
@@ -17,8 +17,9 @@ import {
     getAppDeliveries,
     getProviderMetadata,
 } from '../api'
-import { getAssignments, searchAccounts, searchGroups, setAssignment, setTestUser } from '@/pages/admin/api'
-import type { Assignment, Environment, EnvironmentConfig, Reader, TestUserSummary } from '../api/type'
+import { searchAccounts } from '@/pages/admin/api'
+import { getAccessApp } from '@/pages/admin/api/access'
+import type { Environment, EnvironmentConfig, Reader } from '../api/type'
 import { validateEnvironmentConfig } from '../api/validation'
 import FailureFeedback from '@/components/Feedback/failure-feedback.vue'
 import PageHeader from '@/components/workspace/page-header.vue'
@@ -29,7 +30,7 @@ import UiButton from '@/components/ui/button/button.vue'
 import UiFormField from '@/components/ui/form-field/form-field.vue'
 import EntityPicker from '@/components/ui/entity-picker/entity-picker.vue'
 import type { PickerOption } from '@/components/ui/entity-picker/types'
-import { accountOption, groupOption } from '@/lib/picker-options'
+import { accountOption } from '@/lib/picker-options'
 import ConfigEditor from '../components/config-editor.vue'
 import { emitToast } from '@/utils/toast'
 
@@ -115,10 +116,10 @@ const deliveryStatusNames: Record<string, string> = {
     permanent_failure: '发送失败',
     expired: '已超过期限',
 }
-const assignments = useAsyncQuery({
-    key: () => `assignments:${id.value}`,
-    active: () => context.active.value && administrator.value,
-    loader: (signal) => getAssignments(id.value, signal),
+const accessSummary = useAsyncQuery({
+    key: () => `access-summary:${id.value}`,
+    active: () => context.active.value && administrator.value && id.value > 0,
+    loader: (signal) => getAccessApp(id.value, signal),
 })
 const approval = useAsyncQuery({
     key: () => `approval:${env.value?.pending_approval ?? ''}`,
@@ -131,16 +132,6 @@ const mutation = useAsyncMutation(),
     operationKey = useOperationKey(),
     secret = useEphemeralResult<{ label: string; value: string }>(),
     shownSecret = secret.value
-const assignment = reactive({
-        kind: 'user' as 'user' | 'group',
-        target: '' as string | number,
-        targetLabel: '',
-        targetSecondary: '',
-        present: true,
-    }),
-    testUser = ref<number | ''>(''),
-    testUserLabel = ref(''),
-    testUserSecondary = ref('')
 const ownerMember = computed(() =>
     data.value?.members.find((member) => member.user_id === data.value?.owner_user_id),
 )
@@ -163,45 +154,6 @@ function clearCandidate() {
     candidateLabel.value = ''
     candidateSecondary.value = ''
 }
-const loadAssignmentOptions = async (
-    query: string,
-    signal: AbortSignal,
-): Promise<PickerOption[]> => {
-    if (assignment.kind === 'group') {
-        const page = await searchGroups(query, signal)
-        return page.items.map(groupOption)
-    }
-    const page = await searchAccounts(query, signal)
-    return page.items.map(accountOption)
-}
-const loadAccountOptionsForTest = async (
-    query: string,
-    signal: AbortSignal,
-): Promise<PickerOption[]> => {
-    const page = await searchAccounts(query, signal)
-    return page.items.map(accountOption)
-}
-function chooseAssignmentTarget(option: PickerOption) {
-    assignment.target = assignment.kind === 'group' ? String(option.value) : Number(option.value)
-    assignment.targetLabel = option.label
-    assignment.targetSecondary = option.secondary ?? ''
-}
-function clearAssignmentTarget() {
-    assignment.target = ''
-    assignment.targetLabel = ''
-    assignment.targetSecondary = ''
-}
-function chooseTestUser(option: PickerOption) {
-    testUser.value = Number(option.value)
-    testUserLabel.value = option.label
-    testUserSecondary.value = option.secondary ?? ''
-}
-function clearTestUser() {
-    testUser.value = ''
-    testUserLabel.value = ''
-    testUserSecondary.value = ''
-}
-watch(() => assignment.kind, clearAssignmentTarget)
 const fieldLabels: Record<keyof EnvironmentConfig, string> = {
     launch_url: '应用启动地址',
     launch_description: '启动说明',
@@ -278,7 +230,6 @@ async function update(path: string, method: 'POST' | 'PUT' | 'PATCH', body: unkn
             await state.refresh()
             readers.invalidate()
             deliveries.invalidate()
-            assignments.invalidate()
             approval.invalidate()
         },
     )
@@ -355,61 +306,6 @@ async function readerChange(reader: Reader | null, reset: boolean) {
             await readers.refresh()
         },
     )
-}
-async function assign() {
-    if (!data.value || assignment.target === '') return
-    const target = {
-        kind: assignment.kind,
-        id: assignment.kind === 'user' ? Number(assignment.target) : String(assignment.target),
-    }
-    const body = { target, present: assignment.present, revision: data.value.revision }
-    await mutation.run(
-        () => setAssignment(id.value, target, assignment.present, data.value!.revision, operationKey(body)),
-        async () => {
-            await state.refresh()
-            await assignments.refresh()
-            clearAssignmentTarget()
-        },
-    )
-}
-async function test(present: boolean) {
-    if (!env.value || !data.value || !testUser.value) return
-    const body = {
-        id: id.value,
-        env: selected.value,
-        user: Number(testUser.value),
-        present,
-        revision: data.value.revision,
-    }
-    const done = await mutation.run(
-        () => setTestUser(id.value, selected.value, Number(testUser.value), present, data.value!.revision, operationKey(body)),
-        () => state.refresh(),
-    )
-    if (done) {
-        emitToast({ type: 'success', message: present ? '已添加开发测试访问' : '已移除开发测试访问' })
-        clearTestUser()
-    }
-}
-async function removeAssignment(target: Assignment) {
-    if (!data.value) return
-    const body = { target, present: false, revision: data.value.revision }
-    const done = await mutation.run(
-        () => setAssignment(id.value, target, false, data.value!.revision, operationKey(body)),
-        async () => {
-            await state.refresh()
-            await assignments.refresh()
-        },
-    )
-    if (done) emitToast({ type: 'success', message: '已移除生产访问分配' })
-}
-async function removeTestUser(user: TestUserSummary) {
-    if (!data.value) return
-    const body = { id: id.value, env: user.environment_id, user: user.user_id, present: false, revision: data.value.revision }
-    const done = await mutation.run(
-        () => setTestUser(id.value, user.environment_id, user.user_id, false, data.value!.revision, operationKey(body)),
-        () => state.refresh(),
-    )
-    if (done) emitToast({ type: 'success', message: `已移除 ${user.nickname || user.username} 的测试访问` })
 }
 async function toggleLifecycle() {
     if (!data.value) return
@@ -722,74 +618,51 @@ const envStatus = computed(() => {
                         </section>
 
                         <section v-if="administrator" class="panel">
-                            <header class="panel-heading"><h2 class="flex items-center gap-2">可访问团队与账户 <InfoHint text="生产环境只有明确分配的账户或用户组才能访问；开发环境额外允许维护者与本页列出的测试账户。" /></h2></header>
-                            <div class="surface-body space-y-4">
-                                <p v-if="assignments.error.value" class="inline-error">{{ assignments.error.value }}</p>
+                            <header class="panel-heading">
                                 <div>
-                                    <p class="mb-2 flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                        <ShieldCheck :size="11" aria-hidden="true" />生产访问 · {{ assignments.data.value?.length ?? 0 }}
-                                    </p>
-                                    <div class="flex flex-wrap gap-1.5">
-                                        <span v-for="entry in assignments.data.value" :key="entry.target.kind + ':' + entry.target.id" class="flex max-w-full items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5">
-                                            <span class="flex min-w-0 flex-col">
-                                                <span class="truncate text-[11px] font-semibold">{{ entry.label }}</span>
-                                                <span class="truncate text-[9.5px] text-muted-foreground">{{ entry.secondary }}</span>
-                                            </span>
-                                            <button type="button" class="icon-button text-destructive" :disabled="pending" :aria-label="'移除 ' + entry.label" title="移除" @click="removeAssignment(entry.target)"><X :size="12" aria-hidden="true" /></button>
-                                        </span>
-                                        <span v-if="!assignments.data.value?.length" class="text-[11px] text-muted-foreground">尚未明确分配</span>
+                                    <h2 class="flex items-center gap-2">
+                                        可访问团队与账户
+                                        <InfoHint text="授权关系已集中到访问授权中心管理；这里只展示摘要。" />
+                                    </h2>
+                                    <p>生产访问与开发测试账户在访问授权中心统一维护。</p>
+                                </div>
+                                <RouterLink
+                                    class="ui-button ui-button-outline"
+                                    :to="{ name: 'admin-access-apps', params: { id: data.application_id } }"
+                                >在访问授权中心管理</RouterLink>
+                            </header>
+                            <div class="surface-body space-y-3">
+                                <p v-if="accessSummary.error.value" class="inline-error">{{ accessSummary.error.value }}</p>
+                                <div class="grid gap-2 sm:grid-cols-4">
+                                    <div class="rounded-lg border border-border bg-muted/25 p-3">
+                                        <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">直配账户</p>
+                                        <p class="mt-1 text-lg font-semibold">{{ accessSummary.data.value?.counts.direct_users ?? 0 }}</p>
+                                    </div>
+                                    <div class="rounded-lg border border-border bg-muted/25 p-3">
+                                        <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">直配用户组</p>
+                                        <p class="mt-1 text-lg font-semibold">{{ accessSummary.data.value?.counts.direct_groups ?? 0 }}</p>
+                                    </div>
+                                    <div class="rounded-lg border border-border bg-muted/25 p-3">
+                                        <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">生效账户</p>
+                                        <p class="mt-1 text-lg font-semibold">{{ accessSummary.data.value?.counts.effective_users ?? 0 }}</p>
+                                    </div>
+                                    <div class="rounded-lg border border-border bg-muted/25 p-3">
+                                        <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">测试账户</p>
+                                        <p class="mt-1 text-lg font-semibold">{{ accessSummary.data.value?.counts.test_users ?? 0 }}</p>
                                     </div>
                                 </div>
-                                <div>
-                                    <p class="mb-2 flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                        <Users :size="11" aria-hidden="true" />开发测试账户 · {{ data.access.test_users.length }}
-                                    </p>
-                                    <div class="flex flex-wrap gap-1.5">
-                                        <span v-for="entry in data.access.test_users" :key="entry.user_id" class="flex max-w-full items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5">
-                                            <span class="flex min-w-0 flex-col">
-                                                <span class="truncate text-[11px] font-semibold">{{ entry.nickname || entry.username }}</span>
-                                                <span class="truncate text-[9.5px] text-muted-foreground">账户 {{ entry.user_id }} · @{{ entry.username }}</span>
-                                            </span>
-                                            <button type="button" class="icon-button text-destructive" :disabled="pending" :aria-label="'移除测试访问 ' + entry.username" title="移除" @click="removeTestUser(entry)"><X :size="12" aria-hidden="true" /></button>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <span
+                                        v-for="entry in accessSummary.data.value?.direct_assignments"
+                                        :key="entry.target.kind + ':' + entry.target.id"
+                                        class="flex max-w-full items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5"
+                                    >
+                                        <span class="flex min-w-0 flex-col">
+                                            <span class="truncate text-[11px] font-semibold">{{ entry.label }}</span>
+                                            <span class="truncate text-[9.5px] text-muted-foreground">{{ entry.secondary }}</span>
                                         </span>
-                                        <span v-if="!data.access.test_users.length" class="text-[11px] text-muted-foreground">尚未添加测试账户</span>
-                                    </div>
-                                </div>
-                                <form class="flex flex-wrap items-end gap-3 border-t border-border pt-4" @submit.prevent="assign">
-                                    <UiFormField id="assign-kind" label="对象类型" class="w-32">
-                                        <select id="assign-kind" v-model="assignment.kind" class="ui-select"><option value="user">账户</option><option value="group">用户组</option></select>
-                                    </UiFormField>
-                                    <UiFormField id="assign-id" label="搜索并选择对象" class="min-w-[220px] flex-1">
-                                        <EntityPicker
-                                            id="assign-id"
-                                            :model-value="assignment.target"
-                                            :selected-label="assignment.targetLabel"
-                                            :selected-secondary="assignment.targetSecondary"
-                                            :load="loadAssignmentOptions"
-                                            :placeholder="assignment.kind === 'group' ? '搜索用户组名称…' : '搜索账户名称或用户名…'"
-                                            :disabled="pending"
-                                            @update:model-value="(value) => { if (value === null) clearAssignmentTarget() }"
-                                            @select="chooseAssignmentTarget"
-                                        />
-                                    </UiFormField>
-                                    <label class="checkbox-field mb-2"><input id="assign-present" v-model="assignment.present" type="checkbox" /><span>授予生产访问（取消为移除）</span></label>
-                                    <UiButton type="submit" :disabled="pending" :loading="pending">更新明确分配</UiButton>
-                                </form>
-                                <div v-if="env?.kind === 'development'" class="flex flex-wrap items-end gap-3 border-t border-border pt-4">
-                                    <UiFormField id="test-user" label="开发测试账户" class="min-w-[220px] flex-1">
-                                        <EntityPicker
-                                            id="test-user"
-                                            :model-value="testUser"
-                                            :selected-label="testUserLabel"
-                                            :selected-secondary="testUserSecondary"
-                                            :load="loadAccountOptionsForTest"
-                                            placeholder="搜索测试账户名称或用户名…"
-                                            :disabled="pending"
-                                            @update:model-value="(value) => { if (value === null) clearTestUser() }"
-                                            @select="chooseTestUser"
-                                        />
-                                    </UiFormField>
-                                    <UiButton :disabled="pending || !testUser" :loading="pending" @click="test(true)">添加测试访问</UiButton>
+                                    </span>
+                                    <span v-if="!accessSummary.data.value?.direct_assignments.length" class="text-[11px] text-muted-foreground">尚未明确分配。</span>
                                 </div>
                             </div>
                         </section>

@@ -20,7 +20,7 @@ export const navigationGroups: NavigationGroup[] = [
         { name: 'admin-overview', title: '管理总览', icon: LayoutDashboard },
         { name: 'admin-accounts', title: '账户与邀请', icon: Users },
         { name: 'admin-external-providers', title: '第三方登录', icon: KeyRound },
-        { name: 'admin-groups', title: '用户组', icon: Network },
+        { name: 'admin-access-apps', title: '访问授权', icon: Network, children: ['admin-access-groups', 'admin-access-accounts'] },
         { name: 'admin-apps', title: '应用与审批', icon: AppWindow },
         { name: 'admin-migrations', title: '历史接入纳管', icon: ShieldCheck },
         { name: 'admin-audit', title: '身份审计', icon: ScrollText },

@@ -1,6 +1,7 @@
 use crate::AppState;
 use axum::Router;
 
+pub mod access_directory;
 pub mod account;
 pub mod application;
 mod application_admin;

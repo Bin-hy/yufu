@@ -7,6 +7,8 @@ mod external_identity_admin;
 mod external_identity_github;
 mod external_identity_qq;
 mod external_identity_wechat;
+mod identity_access_batch;
+mod identity_access_directory;
 mod identity_account;
 mod identity_actions;
 mod identity_admin_application;

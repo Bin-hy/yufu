@@ -27,3 +27,4 @@ impl MigratorTrait for Migrator {
 
 pub(crate) mod m20261117_000002_site_branding_operations;
 pub(crate) mod m20261127_000002_external_identity_operations;
+pub(crate) mod m20261129_000002_access_batch_operations;

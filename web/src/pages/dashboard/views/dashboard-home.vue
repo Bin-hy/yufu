@@ -17,7 +17,7 @@ const descriptions: Record<string, string> = {
     'account-sessions': '查看登录设备与会话，及时撤销异常访问。',
     'developer-apps': '注册与维护应用，管理开发和生产的接入配置。',
     'admin-accounts': '邀请成员、调整账户资格并签发重置链接。',
-    'admin-groups': '用用户组汇总成员与已分配的应用访问。',
+    'admin-access-apps': '统一管理应用、用户组与账户之间的访问授权。',
     'admin-apps': '审批生产接入，查看应用配置与访问分配。',
     'admin-migrations': '扫描历史客户端，明确归属后纳入统一治理。',
     'admin-audit': '查询账户、应用与授权操作的完整摘要。',

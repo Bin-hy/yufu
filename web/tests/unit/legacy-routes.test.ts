@@ -16,6 +16,13 @@ describe('旧 RBAC 管理面已退役', () => {
         expect(route('/recordings')?.redirect).toBe('/admin/audit')
         expect(route('/applications')?.redirect).toBe('/developer/apps')
         expect(route('/authorized-apps')?.redirect).toBe('/account/consents')
+        expect(route('/admin/groups')?.redirect).toBe('/admin/access/groups')
+    })
+
+    it('访问授权中心使用独立路由', () => {
+        expect(route('/admin/access/apps/:id?')?.name).toBe('admin-access-apps')
+        expect(route('/admin/access/groups/:id?')?.name).toBe('admin-access-groups')
+        expect(route('/admin/access/accounts/:id?')?.name).toBe('admin-access-accounts')
     })
 
     it('旧路径不再挂载页面组件', () => {

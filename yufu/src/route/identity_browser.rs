@@ -43,6 +43,7 @@ pub fn get_routes(state: AppState) -> Router<AppState> {
         .merge(super::identity_actions::get_routes())
         .merge(super::enterprise_admin::get_routes())
         .merge(super::assignment::get_routes())
+        .merge(super::access_directory::get_routes())
         .merge(super::developer::get_routes())
         .merge(super::identity_migration::get_routes())
         .merge(super::identity_authorization::get_routes())

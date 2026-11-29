@@ -1,5 +1,7 @@
 //! Identity orchestration shares the original security transaction boundary.
 pub mod access;
+pub mod access_batch;
+pub mod access_directory;
 pub mod account;
 pub mod application;
 pub mod assignment;
@@ -18,6 +20,7 @@ pub mod protocol;
 pub mod reader;
 pub mod repository;
 mod repository_access;
+mod repository_access_directory;
 mod repository_account;
 mod repository_admission;
 mod repository_application;

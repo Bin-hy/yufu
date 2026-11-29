@@ -491,6 +491,29 @@ impl PgSecurityTransaction {
                 self.identity_execute("UPDATE identity_app_approval SET status='obsolete' WHERE status='pending' AND environment_id IN (SELECT e.id FROM identity_app_environment e JOIN identity_app_assignment a ON a.application_id=e.application_id WHERE a.group_id=$1)", vec![group_id.into()]).await?;
                 Ok(IdentityWriteResult::Revision(expected_revision + 1))
             }
+            IdentityWrite::SetGroupMembers {
+                group_id,
+                user_ids,
+                present,
+                expected_revision,
+                actor_id,
+            } => {
+                one_row(self.identity_execute("UPDATE identity_user_group SET revision=revision+1,updated_at=$3 WHERE id=$1 AND revision=$2", vec![group_id.into(), signed(expected_revision)?.into(), at.into()]).await?)?;
+                for user_id in user_ids {
+                    if present {
+                        self.identity_execute("INSERT INTO identity_group_member (group_id,user_id,created_by,created_at) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", vec![group_id.into(), user_id.into(), actor_id.into(), at.into()]).await?;
+                    } else {
+                        self.identity_execute(
+                            "DELETE FROM identity_group_member WHERE group_id=$1 AND user_id=$2",
+                            vec![group_id.into(), user_id.into()],
+                        )
+                        .await?;
+                    }
+                }
+                self.identity_execute("UPDATE application SET identity_revision=identity_revision+1,access_revision=access_revision+1 WHERE id IN (SELECT application_id FROM identity_app_assignment WHERE group_id=$1)", vec![group_id.into()]).await?;
+                self.identity_execute("UPDATE identity_app_approval SET status='obsolete' WHERE status='pending' AND environment_id IN (SELECT e.id FROM identity_app_environment e JOIN identity_app_assignment a ON a.application_id=e.application_id WHERE a.group_id=$1)", vec![group_id.into()]).await?;
+                Ok(IdentityWriteResult::Revision(expected_revision + 1))
+            }
             IdentityWrite::UpdateGroup {
                 group_id,
                 name,
