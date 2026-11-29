@@ -112,6 +112,21 @@ impl IdentityTransaction for PgSecurityTransaction {
     ) -> Result<crate::domain::identity::access_directory::AccessResult, IdentityError> {
         self.identity_access_read(query).await
     }
+    async fn account_overview(
+        &mut self,
+        user_id: i32,
+        now_millis: u64,
+        activity_limit: u32,
+    ) -> Result<crate::domain::identity::account_overview::AccountOverview, IdentityError> {
+        self.identity_account_overview(user_id, now_millis, activity_limit)
+            .await
+    }
+    async fn developer_overview(
+        &mut self,
+        user_id: i32,
+    ) -> Result<crate::domain::identity::account_overview::DeveloperOverview, IdentityError> {
+        self.identity_developer_overview(user_id).await
+    }
     async fn personal_consent_environment(
         &mut self,
         user_id: i32,

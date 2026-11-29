@@ -6,6 +6,7 @@ export interface NavigationGroup { title: string; qualification?: 'developer' | 
 export const navigationGroups: NavigationGroup[] = [
     { title: '账户中心', items: [
         { name: 'dashboard-home', title: '工作台', icon: LayoutDashboard },
+        { name: 'account-overview', title: '账户概览', icon: LayoutDashboard },
         { name: 'account-profile', title: '账户资料', icon: UserRound },
         { name: 'account-apps', title: '可访问应用', icon: AppWindow },
         { name: 'account-consents', title: '资料授权', icon: KeyRound },

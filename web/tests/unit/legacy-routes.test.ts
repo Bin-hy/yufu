@@ -17,6 +17,7 @@ describe('旧 RBAC 管理面已退役', () => {
         expect(route('/applications')?.redirect).toBe('/developer/apps')
         expect(route('/authorized-apps')?.redirect).toBe('/account/consents')
         expect(route('/admin/groups')?.redirect).toBe('/admin/access/groups')
+        expect(route('/profile')?.redirect).toBe('/account/profile')
     })
 
     it('访问授权中心使用独立路由', () => {

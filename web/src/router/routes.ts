@@ -10,7 +10,8 @@ const meta = (title: string, extra = {}) => ({
 })
 export const workspaceRoutes: RouteRecordRaw[] = [
     { path: '/admin/site-settings', name: 'admin-site-settings', component: () => import('@/pages/admin/views/site-settings.vue'), meta: meta('站点设置', { qualification: 'super_administrator' }) },
-    { path: '/account', name: 'account-profile', component: () => import('@/pages/account/views/profile.vue'), meta: meta('账户中心') },
+    { path: '/account', name: 'account-overview', component: () => import('@/pages/account/views/overview.vue'), meta: meta('账户概览') },
+    { path: '/account/profile', name: 'account-profile', component: () => import('@/pages/account/views/profile.vue'), meta: meta('账户资料') },
     { path: '/account/apps', name: 'account-apps', component: () => import('@/pages/account/views/apps.vue'), meta: meta('可访问应用') },
     { path: '/account/consents', name: 'account-consents', component: () => import('@/pages/account/views/consents.vue'), meta: meta('资料授权') },
     { path: '/account/identities', name: 'account-identities', component: () => import('@/pages/account/views/identities.vue'), meta: meta('第三方身份') },
@@ -47,7 +48,7 @@ export const workspaceRoutes: RouteRecordRaw[] = [
     { path: '/applications', name: 'application-list', redirect: '/developer/apps', meta: meta('应用注册', { qualification: 'developer', hidden: true }) },
     { path: '/authorized-apps', name: 'authorized-apps-list', redirect: '/account/consents', meta: meta('已授权应用') },
     { path: '/recordings', name: 'recordings-list', redirect: '/admin/audit', meta: meta('操作记录', { qualification: 'administrator', hidden: true }) },
-    { path: '/profile', name: 'profile', redirect: '/account', meta: meta('个人中心', { hidden: true }) },
+    { path: '/profile', name: 'profile', redirect: '/account/profile', meta: meta('个人中心', { hidden: true }) },
 ]
 const oldNames: Record<string, string> = {
     users: '/admin/accounts',

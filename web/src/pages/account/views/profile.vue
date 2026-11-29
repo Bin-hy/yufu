@@ -110,7 +110,7 @@ async function password() {
 <template>
     <div class="workspace-page">
         <PageHeader
-            title="账户中心"
+            title="账户资料"
             eyebrow="ACCOUNT"
             hint="资料与密码修改会写入身份审计。"
         >

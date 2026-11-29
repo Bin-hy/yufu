@@ -37,6 +37,7 @@ pub fn get_routes(state: AppState) -> Router<AppState> {
         .route("/identity/login", post(login))
         .route("/identity/logout", post(logout))
         .merge(super::account::get_routes())
+        .merge(super::account_overview::get_routes())
         .merge(super::identity_console::get_routes())
         .merge(super::identity_external::get_routes())
         .merge(super::external_admin::get_routes())

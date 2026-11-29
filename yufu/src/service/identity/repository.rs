@@ -79,6 +79,16 @@ pub trait IdentityTransaction: SecurityTransaction {
         &mut self,
         query: crate::domain::identity::access_directory::AccessQuery,
     ) -> Result<crate::domain::identity::access_directory::AccessResult, IdentityError>;
+    async fn account_overview(
+        &mut self,
+        user_id: i32,
+        now_millis: u64,
+        activity_limit: u32,
+    ) -> Result<crate::domain::identity::account_overview::AccountOverview, IdentityError>;
+    async fn developer_overview(
+        &mut self,
+        user_id: i32,
+    ) -> Result<crate::domain::identity::account_overview::DeveloperOverview, IdentityError>;
     async fn personal_consent_environment(
         &mut self,
         user_id: i32,

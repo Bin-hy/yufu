@@ -3,6 +3,7 @@ use axum::Router;
 
 pub mod access_directory;
 pub mod account;
+pub mod account_overview;
 pub mod application;
 mod application_admin;
 mod application_governance;
