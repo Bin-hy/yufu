@@ -20,7 +20,7 @@ const config = defineModel<EnvironmentConfig>({ required: true })
 watch(
     () => config.value.client_kind,
     (kind) => {
-        if (kind === 'server_web') config.value.browser_origins = []
+        if (kind !== 'browser_spa') config.value.browser_origins = []
     },
 )
 
@@ -52,12 +52,23 @@ const backchannel = computed({
 const redirectsRequired = computed(
     () => props.environment === 'development' || !!props.activation,
 )
-const uriHint = computed(() =>
+const uriHint = computed(() => {
+    if (props.environment === 'development')
+        return '支持 https；本机调试可使用 http://localhost 或 http://127.0.0.1。'
+    if (config.value.client_kind === 'native')
+        return props.activation
+            ? '原生客户端可使用 https，或 http://127.0.0.1、http://[::1] 回环地址；不支持 localhost。'
+            : '可先留空，生产配置经审批后生效；原生客户端可使用 https，或 http://127.0.0.1、http://[::1] 回环地址。'
+    return props.activation
+        ? '必须使用 https；http 地址（包括 127.0.0.1）会被拒绝。'
+        : '可先留空，生产配置经审批后生效；填写时必须使用 https，http 地址（包括 127.0.0.1）会被拒绝。'
+})
+const redirectPlaceholder = computed(() =>
     props.environment === 'development'
-        ? '支持 https；本机调试可使用 http://localhost 或 http://127.0.0.1。'
-        : props.activation
-          ? '必须使用 https；http 地址（包括 127.0.0.1）会被拒绝。'
-          : '可先留空，生产配置经审批后生效；填写时必须使用 https，http 地址（包括 127.0.0.1）会被拒绝。',
+        ? 'http://127.0.0.1:5173/callback…'
+        : config.value.client_kind === 'native'
+          ? 'http://127.0.0.1/callback…'
+          : 'https://app.example/callback…',
 )
 const errorFor = (field: EnvironmentConfigField) => props.errors?.[field]
 const errorId = (field: EnvironmentConfigField) => `${props.prefix}-${field}-error`
@@ -124,6 +135,7 @@ const count = (value: string) => value.split('\n').filter(Boolean).length
                 >
                     <option value="server_web">服务端 Web（服务端保存客户端密钥）</option>
                     <option value="browser_spa">浏览器 SPA（S256 PKCE，无客户端密钥）</option>
+                    <option value="native">桌面/CLI 原生（S256 PKCE，无客户端密钥）</option>
                 </UiSelect>
             </UiFormField>
             <UiFormField
@@ -175,7 +187,7 @@ const count = (value: string) => value.split('\n').filter(Boolean).length
                         :required="redirectsRequired"
                         autocomplete="off"
                         spellcheck="false"
-                        :placeholder="props.environment === 'development' ? 'http://127.0.0.1:5173/callback…' : 'https://app.example/callback…'"
+                        :placeholder="redirectPlaceholder"
                         :aria-invalid="isInvalid('redirect_uris')"
                         :aria-describedby="isInvalid('redirect_uris') ? errorId('redirect_uris') : undefined"
                     />
@@ -199,7 +211,7 @@ const count = (value: string) => value.split('\n').filter(Boolean).length
                         :name="props.prefix + '-logout-redirects'"
                         autocomplete="off"
                         spellcheck="false"
-                        :placeholder="props.environment === 'development' ? 'http://127.0.0.1:5173/logged-out…' : 'https://app.example/logged-out…'"
+                        :placeholder="redirectPlaceholder"
                         :aria-invalid="isInvalid('post_logout_redirect_uris')"
                         :aria-describedby="isInvalid('post_logout_redirect_uris') ? errorId('post_logout_redirect_uris') : undefined"
                     />

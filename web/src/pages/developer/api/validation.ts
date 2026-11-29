@@ -37,7 +37,7 @@ function isLoopback(hostname: string) {
     return hostname === 'localhost' || hostname === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)
 }
 
-function uriIssue(uri: string, environment: EnvironmentKind, field: EnvironmentConfigField, label: string): ValidationIssue | null {
+function uriIssue(uri: string, environment: EnvironmentKind, field: EnvironmentConfigField, label: string, nativeLoopback = false): ValidationIssue | null {
     if (!uri || uri.length > 2048 || /\s/.test(uri) || hasControl(uri) || uri.includes('*') || uri.includes('\\') || uri.includes('#'))
         return { field, message: `${label} ${uri || '(空)'} 无效：不能为空，且不能包含空格、控制字符、*、\\ 或 #` }
     let parsed: URL
@@ -48,12 +48,16 @@ function uriIssue(uri: string, environment: EnvironmentKind, field: EnvironmentC
     }
     if (!parsed.hostname || parsed.username || parsed.password)
         return { field, message: `${label} ${uri} 无效：缺少主机，或包含用户名与密码` }
-    if (parsed.protocol !== 'https:' && !(environment === 'development' && parsed.protocol === 'http:' && isLoopback(parsed.hostname)))
+    const loopbackHttp = parsed.protocol === 'http:' && isLoopback(parsed.hostname)
+    const nativeAllowed = nativeLoopback && loopbackHttp && parsed.hostname !== 'localhost'
+    if (parsed.protocol !== 'https:' && !(environment === 'development' && loopbackHttp) && !nativeAllowed)
         return {
             field,
-            message: environment === 'development'
-                ? `${label} ${uri} 无效：必须使用 https；本机调试仅 http://localhost、http://127.0.0.1 等回环地址可用`
-                : `${label} ${uri} 无效：生产环境必须使用 https，不接受任何 http 地址（包括 127.0.0.1）`,
+            message: nativeLoopback && environment === 'production'
+                ? `${label} ${uri} 无效：生产环境原生客户端仅支持 https 或本机回环 http（127.0.0.1、[::1]），不支持 localhost`
+                : environment === 'development'
+                  ? `${label} ${uri} 无效：必须使用 https；本机调试仅 http://localhost、http://127.0.0.1 等回环地址可用`
+                  : `${label} ${uri} 无效：生产环境必须使用 https，不接受任何 http 地址（包括 127.0.0.1）`,
         }
     return null
 }
@@ -71,12 +75,13 @@ export function environmentConfigIssue(config: EnvironmentConfig, environment: E
     }
     if (!config.redirect_uris.length && (environment === 'development' || activation))
         return { field: 'redirect_uris', message: `${label}「登录回调地址」至少填写一条` }
+    const nativeLoopback = config.client_kind === 'native'
     for (const uri of config.redirect_uris) {
-        const issue = uriIssue(uri, environment, 'redirect_uris', `${label}「登录回调地址」`)
+        const issue = uriIssue(uri, environment, 'redirect_uris', `${label}「登录回调地址」`, nativeLoopback)
         if (issue) return issue
     }
     for (const uri of config.post_logout_redirect_uris) {
-        const issue = uriIssue(uri, environment, 'post_logout_redirect_uris', `${label}「退出后回调地址」`)
+        const issue = uriIssue(uri, environment, 'post_logout_redirect_uris', `${label}「退出后回调地址」`, nativeLoopback)
         if (issue) return issue
     }
     if (config.client_kind === 'browser_spa') {
@@ -96,7 +101,7 @@ export function environmentConfigIssue(config: EnvironmentConfig, environment: E
         if (origins.size !== config.browser_origins.length || config.browser_origins.some(origin => !origins.has(origin)))
             return { field: 'browser_origins', message: `${label}「浏览器来源」须与登录回调地址的来源完全一致` }
     } else if (config.browser_origins.length) {
-        return { field: 'browser_origins', message: `${label} 服务端 Web 类型不能填写浏览器来源` }
+        return { field: 'browser_origins', message: `${label} 仅浏览器 SPA 类型可以填写浏览器来源` }
     }
     if (config.launch_url) {
         if (!config.launch_url.includes('://'))

@@ -86,7 +86,7 @@ const lastReset = computed(() =>
         </template>
 
         <p v-else class="text-[11.5px] leading-5 text-muted-foreground">
-            浏览器 SPA 使用授权码 + S256 PKCE，不持有客户端密钥，因此没有可重置的秘密。
+            浏览器 SPA 与桌面/CLI 原生客户端使用授权码 + S256 PKCE，不持有客户端密钥，因此没有可重置的秘密。
             如后端需要校验访问令牌，请使用右侧的 API 内省凭据。
         </p>
     </article>

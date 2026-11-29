@@ -56,3 +56,13 @@ it('启动地址按环境校验，旧配置和空值保持可编辑', () => {
     expect(validateEnvironmentConfig(config('production', { launch_description: 'a'.repeat(1001) }), 'production')).toContain('启动说明')
     expect(validateEnvironmentConfig(config('production', { launch_description: 'hello\n' }), 'production')).toContain('启动说明')
 })
+
+it('原生客户端生产环境允许 http 回环，拒绝 localhost 与非回环地址', () => {
+    const native = (overrides: Partial<EnvironmentConfig> = {}) => config('production', { client_kind: 'native', redirect_uris: ['http://127.0.0.1/cb'], ...overrides })
+    expect(validateEnvironmentConfig(native(), 'production', true)).toBeNull()
+    expect(validateEnvironmentConfig(native({ redirect_uris: ['http://[::1]/cb'] }), 'production', true)).toBeNull()
+    expect(validateEnvironmentConfig(native({ redirect_uris: ['http://localhost/cb'] }), 'production', true)).toContain('不支持 localhost')
+    expect(validateEnvironmentConfig(native({ redirect_uris: ['http://10.0.0.1/cb'] }), 'production', true)).toContain('原生客户端')
+    expect(validateEnvironmentConfig(config('production', { redirect_uris: ['http://127.0.0.1/cb'] }), 'production', true)).toContain('生产环境必须使用 https')
+    expect(validateEnvironmentConfig(config('development', { client_kind: 'native', redirect_uris: ['http://localhost:4000/cb'] }), 'development', true)).toBeNull()
+})
