@@ -504,19 +504,16 @@ async function createReader(
   environmentId: string,
 ): Promise<{ readerId: string; secret: string }> {
   await selectEnvironment(page, cfg, appId, environmentId)
-  const button = page.getByRole('button', { name: '为生效 Audience 创建后端凭据' })
+  const button = page.getByRole('button', { name: /创建默认凭据|添加附加凭据/ }).first()
   await waitForEnabled(button)
   await button.click()
-  const section = page
-    .locator('section')
-    .filter({ has: page.getByRole('heading', { name: /^后端内省凭据 / }) })
-    .first()
-  await section.waitFor({ state: 'visible' })
-  const heading = ((await section.getByRole('heading').textContent()) ?? '').trim()
-  const readerId = heading.replace('后端内省凭据 ', '').trim()
-  const secret = ((await section.locator('code').textContent()) ?? '').trim()
-  await section.getByRole('button', { name: '隐藏密钥' }).click()
-  await section.waitFor({ state: 'detached' })
+  const dialog = page.getByRole('dialog', { name: '保存接入凭据' })
+  await dialog.waitFor({ state: 'visible' })
+  const readerId = ((await dialog.locator('[data-reader-id]').first().getAttribute('data-reader-id')) ?? '').trim()
+  const secret = ((await dialog.locator('[data-credential-secret]').first().textContent()) ?? '').trim()
+  await dialog.locator('#credential-handoff-ack').check()
+  await dialog.getByRole('button', { name: '我已安全保存' }).click()
+  await dialog.waitFor({ state: 'detached' })
   return { readerId, secret }
 }
 

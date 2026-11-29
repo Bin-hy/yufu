@@ -15,17 +15,17 @@ import Consent from '@/pages/oidc-consent/index.vue'
 import AccountAction from '@/pages/account/views/action.vue'
 const mocked = vi.hoisted(() => ({
     session: vi.fn(), login: vi.fn(), profile: vi.fn(), password: vi.fn(), centers: vi.fn(), rps: vi.fn(), revokeCenter: vi.fn(), revokeRp: vi.fn(), logout: vi.fn(),
-    apps: vi.fn(), register: vi.fn(), registerAdmin: vi.fn(), inspect: vi.fn(), complete: vi.fn(), exchange: vi.fn(), action: vi.fn(), accept: vi.fn(), reset: vi.fn(),
+    apps: vi.fn(), register: vi.fn(), registerAdmin: vi.fn(), providerMetadata: vi.fn(), inspect: vi.fn(), complete: vi.fn(), exchange: vi.fn(), action: vi.fn(), accept: vi.fn(), reset: vi.fn(),
     providers: vi.fn(), bind: vi.fn(),
 }))
 vi.mock('@/pages/account/api', () => ({ getCenterSession: mocked.session, centerLogin: mocked.login, updateProfile: mocked.profile, changePassword: mocked.password, getCenters: mocked.centers, getRps: mocked.rps, revokeCenter: mocked.revokeCenter, revokeRp: mocked.revokeRp, centerLogout: mocked.logout }))
-vi.mock('@/pages/developer/api', () => ({ listApps: mocked.apps, registerApp: mocked.register, registerAdminApp: mocked.registerAdmin }))
+vi.mock('@/pages/developer/api', () => ({ listApps: mocked.apps, registerApp: mocked.register, registerAdminApp: mocked.registerAdmin, getProviderMetadata: mocked.providerMetadata }))
 vi.mock('@/pages/oidc-consent/api', () => ({ inspectFlow: mocked.inspect, completeFlow: mocked.complete }))
 vi.mock('@/pages/account/api/actions', async () => ({ ...await vi.importActual<object>('@/pages/account/api/actions'), exchangeAction: mocked.exchange, inspectAction: mocked.action, acceptInvitation: mocked.accept, completePasswordReset: mocked.reset }))
 vi.mock('@/pages/account/api/identities', () => ({ getExternalProviders: mocked.providers, startExternalBind: mocked.bind }))
 const identity = { user_id: 12, sub: '12', username: 'employee', nickname: 'Employee', person_kind: 'employee' as const, developer_enabled: true, administrator: false, super_administrator: false, sso_session_id: 'root-one', auth_time: 10, expires_at: 9999999999, csrf_token: 'proof' }
 let wrappers: VueWrapper[] = []
-beforeEach(() => { resetSession(); for (const fn of Object.values(mocked)) fn.mockReset(); mocked.session.mockResolvedValue(identity); mocked.apps.mockResolvedValue({ items: [], next: null }); mocked.providers.mockResolvedValue([]); useUserStore(pinia).setCenterSession(identity) })
+beforeEach(() => { resetSession(); for (const fn of Object.values(mocked)) fn.mockReset(); mocked.session.mockResolvedValue(identity); mocked.apps.mockResolvedValue({ items: [], next: null }); mocked.providers.mockResolvedValue([]); mocked.providerMetadata.mockResolvedValue({ issuer: 'https://id.example' }); useUserStore(pinia).setCenterSession(identity) })
 afterEach(() => { for (const wrapper of wrappers) wrapper.unmount(); wrappers = []; window.history.replaceState({}, '', '/') })
 async function render(component: Component, path = '/account') {
     const router = createRouter({ history: createMemoryHistory(), routes: [
@@ -105,9 +105,13 @@ it('注册失败重试使用同一操作键，秘密仅在一次结果中显示�
     await wrapper.find('form').trigger('submit'); await flushPromises()
     expect(mocked.register.mock.calls[0]![1]).toBe(mocked.register.mock.calls[1]![1])
     expect(mocked.register.mock.calls[1]![0].production.consent_policy).toBe('user_consent')
-    expect(wrapper.text()).toContain('once-only-fixture-secret')
+    expect(wrapper.text()).toContain('已生成 1 个客户端密钥')
+    await wrapper.findAll('button').find(button => button.text() === '保存接入凭据')!.trigger('click')
+    await flushPromises()
+    expect(document.body.textContent).toContain('once-only-fixture-secret')
     expect(localStorage.length).toBe(0); expect(sessionStorage.length).toBe(0)
-    resetSession(); await nextTick(); expect(wrapper.text()).not.toContain('once-only-fixture-secret')
+    resetSession(); await nextTick(); await flushPromises()
+    expect(document.body.textContent).not.toContain('once-only-fixture-secret')
 })
 it('开发者注册按环境区分回调必填与 https 规则，生产草稿可留空提交', async () => {
     mocked.register.mockResolvedValue({ operation_id: 'op-scheme', application_id: 3, environments: [] })

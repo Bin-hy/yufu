@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
-import { Copy, KeyRound, RefreshCw, ShieldCheck, Users } from '@lucide/vue'
+import { computed, nextTick, onScopeDispose, reactive, ref, watch } from 'vue'
+import { Copy, RefreshCw, ShieldCheck, Users } from '@lucide/vue'
 import { usePageContext } from '@/workspace/page-context'
 import { useUserStore } from '@/pinia/stores/user'
+import { onSessionReset } from '@/workspace/session'
 import { useAsyncQuery } from '@/composables/use-async-query'
 import { useCursorPage } from '@/composables/use-cursor-page'
 import { useAsyncMutation } from '@/composables/use-async-mutation'
-import { useEphemeralResult, useOperationKey } from '@/composables/use-ephemeral-result'
+import { useOperationKey } from '@/composables/use-ephemeral-result'
 import {
     getApp,
     changeApp,
@@ -32,6 +33,11 @@ import EntityPicker from '@/components/ui/entity-picker/entity-picker.vue'
 import type { PickerOption } from '@/components/ui/entity-picker/types'
 import { accountOption } from '@/lib/picker-options'
 import ConfigEditor from '../components/config-editor.vue'
+import ClientSecretCard from '../components/client-secret-card.vue'
+import IntrospectionCredentialCard from '../components/introspection-credential-card.vue'
+import CredentialHandoffDrawer from '../components/credential-handoff-drawer.vue'
+import { clientSecretHandoff, readerSecretHandoff, type HandoffItem } from '@/lib/credential-handoff'
+import { showModal } from '@/utils/modal'
 import { emitToast } from '@/utils/toast'
 
 const context = usePageContext(),
@@ -85,7 +91,7 @@ watch(
 )
 const readers = useCursorPage(
     () => `readers:${id.value}:${selected.value}`,
-    (after, signal) => getReaders(administrator.value, id.value, selected.value, signal, after),
+    (after, signal) => getReaders(administrator.value, id.value, selected.value, signal, after, 50),
     () => context.active.value && !!selected.value,
 )
 const deliveries = useCursorPage(
@@ -129,9 +135,24 @@ const approval = useAsyncQuery({
 })
 const mutation = useAsyncMutation(),
     { pending, error: writeError } = mutation,
-    operationKey = useOperationKey(),
-    secret = useEphemeralResult<{ label: string; value: string }>(),
-    shownSecret = secret.value
+    operationKey = useOperationKey()
+const handoffOpen = ref(false)
+const handoffItems = ref<HandoffItem[]>([])
+const issuer = computed(() => provider.data.value?.issuer ?? '')
+function showHandoff(items: HandoffItem[]) {
+    handoffItems.value = items
+    handoffOpen.value = true
+}
+function updateHandoffOpen(value: boolean) {
+    handoffOpen.value = value
+    if (!value) handoffItems.value = []
+}
+onScopeDispose(
+    onSessionReset(() => {
+        handoffOpen.value = false
+        handoffItems.value = []
+    }),
+)
 const ownerMember = computed(() =>
     data.value?.members.find((member) => member.user_id === data.value?.owner_user_id),
 )
@@ -221,12 +242,7 @@ async function recoverFailure() {
 async function update(path: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown) {
     return mutation.run(
         () => changeApp(administrator.value, id.value, path, method, body, operationKey({ id: id.value, path, body })),
-        async (receipt) => {
-            if (receipt.client_secret)
-                shownSecret.value = {
-                    label: '客户端密钥（仅此次展示）',
-                    value: receipt.client_secret,
-                }
+        async () => {
             await state.refresh()
             readers.invalidate()
             deliveries.invalidate()
@@ -278,35 +294,122 @@ async function review(approve: boolean) {
             accept_logout_limitation: limitation.value,
         })
 }
-async function readerChange(reader: Reader | null, reset: boolean) {
+async function resetClientSecret() {
+    if (!env.value || !data.value) return
+    const current = env.value
+    const confirmed = await showModal({
+        title: '重置客户端密钥',
+        content: '旧密钥会立即失效，使用旧密钥的服务端将在下次登录时失败。确认生成新密钥？',
+        confirmText: '重置并生成新密钥',
+        destructive: true,
+    })
+    if (!confirmed) return
+    await mutation.run(
+        () =>
+            changeApp(
+                administrator.value,
+                id.value,
+                `${envPath(current)}/secret/reset`,
+                'POST',
+                { expected_revision: current.revision },
+                operationKey({ id: id.value, path: 'secret/reset', revision: current.revision }),
+            ),
+        async (receipt) => {
+            if (receipt.client_secret)
+                showHandoff([
+                    clientSecretHandoff({
+                        environmentId: current.environment_id,
+                        environmentKind: current.kind,
+                        clientId: current.client_id,
+                        secret: receipt.client_secret,
+                        issuer: issuer.value,
+                    }),
+                ])
+            await state.refresh()
+        },
+    )
+}
+
+async function createReader() {
     if (!env.value?.active_config) return
-    const body = reader
-        ? {
-              expected_revision: reader.revision,
-              enabled: reset ? reader.enabled : !reader.enabled,
-              reset_secret: reset,
-          }
-        : { audience: env.value.active_config.access_audience }
+    const current = env.value
+    const audience = current.active_config!.access_audience
     await mutation.run(
         () =>
             changeReader(
                 administrator.value,
                 id.value,
                 selected.value,
-                reader?.reader_id ?? null,
-                body,
-                operationKey({ reader: reader?.reader_id, body }),
+                null,
+                { audience },
+                operationKey({ environment: selected.value, audience }),
             ),
         async (receipt) => {
             if (receipt.secret)
-                shownSecret.value = {
-                    label: `后端内省凭据 ${receipt.reader_id}`,
-                    value: receipt.secret,
-                }
+                showHandoff([
+                    readerSecretHandoff({
+                        environmentId: current.environment_id,
+                        environmentKind: current.kind,
+                        readerId: receipt.reader_id,
+                        audience,
+                        secret: receipt.secret,
+                        issuer: issuer.value,
+                    }),
+                ])
             await readers.refresh()
         },
     )
 }
+
+async function readerChange(reader: Reader, reset: boolean) {
+    if (!env.value) return
+    const current = env.value
+    const body = {
+        expected_revision: reader.revision,
+        enabled: reset ? reader.enabled : !reader.enabled,
+        reset_secret: reset,
+    }
+    await mutation.run(
+        () =>
+            changeReader(
+                administrator.value,
+                id.value,
+                selected.value,
+                reader.reader_id,
+                body,
+                operationKey({ reader: reader.reader_id, body }),
+            ),
+        async (receipt) => {
+            if (reset && receipt.secret)
+                showHandoff([
+                    readerSecretHandoff({
+                        environmentId: current.environment_id,
+                        environmentKind: current.kind,
+                        readerId: reader.reader_id,
+                        audience: reader.approved_audience,
+                        secret: receipt.secret,
+                        issuer: issuer.value,
+                    }),
+                ])
+            await readers.refresh()
+        },
+    )
+}
+
+function copyReaderId(reader: Reader) {
+    void copy(reader.reader_id, 'Reader ID')
+}
+
+watch(
+    [data, () => context.route.value.hash],
+    async ([app, hash]) => {
+        if (app && hash === '#credentials') {
+            await nextTick()
+            document.getElementById('credentials')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+    },
+    { immediate: true },
+)
 async function toggleLifecycle() {
     if (!data.value) return
     if (data.value.active) {
@@ -355,32 +458,13 @@ const envStatus = computed(() => {
             :recovery-label="['reload', 'check-result'].includes(mutation.failure.value?.recovery ?? '') ? '加载最新数据（保留输入）' : undefined"
             :recover="recoverFailure" />
 
-        <section v-if="shownSecret" class="panel mb-5 border-warning/30">
-            <header class="panel-heading bg-warning/[0.04]">
-                <div>
-                    <h2>{{ shownSecret.label }}</h2>
-                    <p>仅此次展示，离开页面后无法再次查看。</p>
-                </div>
-                <span class="status-badge status-warning">敏感信息</span>
-            </header>
-            <div class="surface-body space-y-3">
-                <div class="copy-field">
-                    <code>{{ shownSecret.value }}</code>
-                    <button type="button" class="icon-button" aria-label="复制密钥" title="复制密钥" @click="copy(shownSecret.value, '密钥')">
-                        <Copy :size="14" aria-hidden="true" />
-                    </button>
-                </div>
-                <p class="form-help">存入服务端秘密配置，离开页面后清除。</p>
-                <UiButton variant="outline" @click="secret.clear()">隐藏密钥</UiButton>
-            </div>
-        </section>
-
         <DataState :status="status" :error="error" @retry="state.refresh()">
             <div v-if="data" class="space-y-6">
                 <nav class="section-nav" aria-label="页面章节">
                     <a href="#overview">应用概览</a>
                     <a href="#environment">环境配置</a>
                     <a href="#integration">标准接入</a>
+                    <a href="#credentials">接入凭据</a>
                     <a href="#deliveries">通知与分配</a>
                 </nav>
 
@@ -556,50 +640,46 @@ const envStatus = computed(() => {
                 </section>
 
                 <section id="integration" class="scroll-mt-24">
-                    <div class="content-grid content-grid-2">
-                        <section class="panel">
-                            <header class="panel-heading"><h2 class="flex items-center gap-2">标准接入配置 <InfoHint text="授权码流程要求 S256 PKCE、state 与 nonce；验证签名、issuer、audience。保护 API 在线内省缓存最长 5 秒。" /></h2></header>
-                            <div class="surface-body space-y-3 text-[11.5px] leading-6">
-                                <div class="copy-field">
-                                    <div class="min-w-0">
-                                        <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Issuer</p>
-                                        <code class="mt-1 block break-all">{{ provider.data.value?.issuer }}</code>
-                                    </div>
-                                    <button type="button" class="icon-button" aria-label="复制 Issuer" title="复制 Issuer" @click="copy(provider.data.value?.issuer ?? '', 'Issuer')"><Copy :size="13" aria-hidden="true" /></button>
+                    <section class="panel">
+                        <header class="panel-heading"><h2 class="flex items-center gap-2">标准接入配置 <InfoHint text="授权码流程要求 S256 PKCE、state 与 nonce；验证签名、issuer、audience。保护 API 在线内省缓存最长 5 秒。" /></h2></header>
+                        <div class="surface-body space-y-3 text-[11.5px] leading-6">
+                            <div class="copy-field">
+                                <div class="min-w-0">
+                                    <p class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Issuer</p>
+                                    <code class="mt-1 block break-all">{{ provider.data.value?.issuer }}</code>
                                 </div>
-                                <p class="break-all text-muted-foreground">Discovery：{{ provider.data.value?.issuer }}/.well-known/openid-configuration</p>
-                                <p v-if="env?.active_config">生效范围 {{ env.active_config.identity_scopes }} · Audience <span class="mono">{{ env.active_config.access_audience }}</span></p>
-                                <p v-else class="text-muted-foreground">此环境尚无生效接入配置。</p>
-                                <UiButton
-                                    v-if="env && env.primary_client_kind === 'server_web'"
-                                    variant="outline"
-                                    :disabled="pending"
-                                    :loading="pending"
-                                    @click="update(`${envPath(env)}/secret/reset`, 'POST', { expected_revision: env.revision })"
-                                    >重置本环境客户端密钥</UiButton
-                                >
+                                <button type="button" class="icon-button" aria-label="复制 Issuer" title="复制 Issuer" @click="copy(provider.data.value?.issuer ?? '', 'Issuer')"><Copy :size="13" aria-hidden="true" /></button>
                             </div>
-                        </section>
+                            <p class="break-all text-muted-foreground">Discovery：{{ provider.data.value?.issuer }}/.well-known/openid-configuration</p>
+                            <p v-if="env?.active_config">生效范围 {{ env.active_config.identity_scopes }} · Audience <span class="mono">{{ env.active_config.access_audience }}</span></p>
+                            <p v-else class="text-muted-foreground">此环境尚无生效接入配置。</p>
+                        </div>
+                    </section>
+                </section>
 
-                        <section class="panel">
-                            <header class="panel-heading"><h2 class="flex items-center gap-2">保护 API 内省凭据 <InfoHint text="仅交给此环境的后端 API；浏览器不能保存该秘密。" /></h2></header>
-                            <div class="surface-body space-y-3">
-                                <UiButton :disabled="pending || !env?.active_config" :loading="pending" variant="outline" @click="readerChange(null, false)"><KeyRound :size="14" aria-hidden="true" />为生效 Audience 创建后端凭据</UiButton>
-                                <p v-if="readers.error.value" role="alert" class="inline-error">{{ readers.error.value }}</p>
-                                <div v-if="readers.data.value?.items.length" class="space-y-2">
-                                    <article v-for="reader in readers.data.value?.items" :key="reader.id" class="rounded-lg border border-border p-3">
-                                        <p class="mono break-all text-[11px]">{{ reader.reader_id }} · {{ reader.enabled ? '启用' : '停用' }} · {{ reader.approved_audience }}</p>
-                                        <div class="mt-2 flex gap-2">
-                                            <UiButton variant="ghost" size="sm" :disabled="pending" @click="readerChange(reader, true)">重置秘密</UiButton>
-                                            <UiButton variant="ghost" size="sm" :disabled="pending" @click="readerChange(reader, false)">{{ reader.enabled ? '停用' : '启用' }}</UiButton>
-                                        </div>
-                                    </article>
-                                </div>
-                                <p v-else class="text-[11px] text-muted-foreground">此环境尚无后端内省凭据。</p>
-                                <UiButton v-if="readers.data.value?.next" variant="outline" size="sm" :disabled="pending" @click="readers.next()">下一页凭据</UiButton>
-                            </div>
-                        </section>
+                <section id="credentials" class="scroll-mt-24">
+                    <div class="page-section-title">
+                        <h2>接入凭据</h2>
+                        <span class="status-badge status-muted">{{ env ? (env.kind === 'development' ? '开发环境' : '生产环境') : '未选择环境' }}</span>
                     </div>
+                    <div v-if="env" class="content-grid content-grid-2">
+                        <ClientSecretCard
+                            :environment="env"
+                            :pending="pending"
+                            @reset="resetClientSecret"
+                            @copy="(value) => copy(value, 'Client ID')"
+                        />
+                        <IntrospectionCredentialCard
+                            :readers="readers.data.value?.items ?? []"
+                            :active-audience="env.active_config?.access_audience ?? null"
+                            :pending="pending"
+                            @create="createReader"
+                            @reset="(reader) => readerChange(reader, true)"
+                            @toggle="(reader) => readerChange(reader, false)"
+                            @copy="copyReaderId"
+                        />
+                    </div>
+                    <p v-if="readers.error.value" role="alert" class="inline-error mt-3">{{ readers.error.value }}</p>
                 </section>
 
                 <section id="deliveries" class="scroll-mt-24">
@@ -670,5 +750,12 @@ const envStatus = computed(() => {
                 </section>
             </div>
         </DataState>
+
+        <CredentialHandoffDrawer
+            :open="handoffOpen"
+            :items="handoffItems"
+            @update:open="updateHandoffOpen"
+            @closed="handoffItems = []"
+        />
     </div>
 </template>

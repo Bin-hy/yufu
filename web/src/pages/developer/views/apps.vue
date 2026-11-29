@@ -1,7 +1,7 @@
 <script setup lang="ts">
 defineOptions({ name: 'DeveloperApps' })
-import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { ArrowRight, Copy, Plus, Search, ShieldCheck, Sparkles, X } from '@lucide/vue'
+import { computed, nextTick, onScopeDispose, reactive, ref, watch } from 'vue'
+import { ArrowRight, Plus, Search, ShieldCheck, Sparkles, X } from '@lucide/vue'
 import { usePageContext } from '@/workspace/page-context'
 import { searchAccounts } from '@/pages/admin/api'
 import { useUserStore } from '@/pinia/stores/user'
@@ -9,10 +9,10 @@ import { useCursorPage } from '@/composables/use-cursor-page'
 import { useAsyncMutation } from '@/composables/use-async-mutation'
 import { useEphemeralResult, useOperationKey } from '@/composables/use-ephemeral-result'
 import { createVerifiedCreate } from '@/composables/use-verified-create'
-import { sessionEpoch } from '@/workspace/session'
+import { onSessionReset, sessionEpoch } from '@/workspace/session'
 import FailureFeedback from '@/components/Feedback/failure-feedback.vue'
 import { useFormDraft } from '@/composables/use-form-draft'
-import { listApps, registerApp, registerAdminApp } from '../api'
+import { getProviderMetadata, listApps, registerApp, registerAdminApp } from '../api'
 import { type Application, type Registration, type RegistrationReceipt } from '../api/type'
 import { newRegistrationDraft } from '../api/registration'
 import {
@@ -28,6 +28,8 @@ import UiInput from '@/components/ui/input/input.vue'
 import UiButton from '@/components/ui/button/button.vue'
 import UiFormField from '@/components/ui/form-field/form-field.vue'
 import ConfigEditor from '../components/config-editor.vue'
+import CredentialHandoffDrawer from '../components/credential-handoff-drawer.vue'
+import { clientSecretHandoff, type HandoffItem } from '@/lib/credential-handoff'
 import EntityPicker from '@/components/ui/entity-picker/entity-picker.vue'
 import type { PickerOption } from '@/components/ui/entity-picker/types'
 import { accountOption } from '@/lib/picker-options'
@@ -84,6 +86,9 @@ watch(customAppKey, value => { form.app_key = value.trim() || automaticAppKey.va
 const requiresLimitation = computed(() => [form.development.logout_capability, form.production.logout_capability].includes('local_only'))
 const result = useEphemeralResult<RegistrationReceipt>()
 const receipt = result.value
+const issuedSecretCount = ref(0)
+const handoffOpen = ref(false)
+const handoffItems = ref<HandoffItem[]>([])
 const mutation = useAsyncMutation()
 const { pending, error: writeError } = mutation
 const operationKey = useOperationKey()
@@ -142,6 +147,9 @@ function resetRegistration() {
         ? `@${user.centerSession.username} · #${user.centerSession.user_id}`
         : ''
     limitation.value = false
+    issuedSecretCount.value = 0
+    handoffItems.value = []
+    handoffOpen.value = false
     step.value = 'basic'
     unlockedStep.value = 0
     opened.value = false
@@ -338,8 +346,9 @@ async function finishRegistration(value: RegistrationOutcome) {
         await list.refresh()
         return
     }
-    receipt.value = value.receipt
     resetRegistration()
+    receipt.value = value.receipt
+    issuedSecretCount.value = (value.receipt.secrets || value.receipt.newly_issued_secrets || []).length
     draft.markSaved()
     await list.refresh()
     emitToast({ type: 'success', message: '应用已建立，请查看回执中的接入配置与后续步骤' })
@@ -350,14 +359,47 @@ async function verifyRegistration() {
     await mutation.run(() => verifiedRegistration!.run(), finishRegistration)
 }
 
-async function copy(value: string, label: string) {
+async function openReceiptHandoff() {
+    const secrets = receipt.value?.secrets || receipt.value?.newly_issued_secrets || []
+    if (!receipt.value || !secrets.length) return
     try {
-        await navigator.clipboard.writeText(value)
-        emitToast({ type: 'success', message: label + '已复制' })
-    } catch {
-        emitToast({ type: 'error', message: '无法访问剪贴板，请手动选择复制' })
+        const provider = await getProviderMetadata()
+        handoffItems.value = secrets.flatMap((secret) => {
+            const environment = receipt.value!.environments.find(
+                (candidate) => candidate.environment_id === secret.environment_id,
+            )
+            if (!environment) return []
+            return [
+                clientSecretHandoff({
+                    environmentId: environment.environment_id,
+                    environmentKind: environment.kind === 'development' ? 'development' : 'production',
+                    clientId: environment.client_id,
+                    secret: secret.client_secret,
+                    issuer: provider.issuer,
+                }),
+            ]
+        })
+        handoffOpen.value = handoffItems.value.length > 0
+    } catch (error) {
+        emitToast({
+            type: 'error',
+            message: error instanceof Error ? error.message : '无法读取发起方配置',
+        })
     }
 }
+
+function clearReceiptSecrets() {
+    handoffOpen.value = false
+    handoffItems.value = []
+    if (!receipt.value) return
+    receipt.value = {
+        ...receipt.value,
+        secrets: undefined,
+        newly_issued_secrets: undefined,
+    }
+}
+onScopeDispose(onSessionReset(clearReceiptSecrets))
+
 </script>
 
 <template>
@@ -407,19 +449,32 @@ async function copy(value: string, label: string) {
                 <span class="status-badge status-success">成功</span>
             </header>
             <div class="surface-body space-y-4">
-                <div v-for="secret in receipt.secrets || receipt.newly_issued_secrets || []" :key="secret.environment_id">
-                    <p class="mb-1.5 text-[11px] font-semibold">
-                        {{ receipt.environments.find((e) => e.environment_id === secret.environment_id)?.kind === 'development' ? '开发环境' : '生产环境' }}密钥（仅此次展示）
+                <div v-if="issuedSecretCount" class="rounded-xl border border-border bg-muted/25 p-3">
+                    <p class="text-[11.5px] font-semibold">已生成 {{ issuedSecretCount }} 个客户端密钥</p>
+                    <p class="mt-1 text-[11px] text-muted-foreground">
+                        密钥仅在此次交接中展示。关闭后无法再次查看；丢失只能到应用详情重置。
                     </p>
-                    <div class="copy-field">
-                        <code data-client-secret>{{ secret.client_secret }}</code>
-                        <button type="button" class="icon-button" aria-label="复制密钥" title="复制密钥" @click="copy(secret.client_secret, '密钥')">
-                            <Copy :size="14" aria-hidden="true" />
-                        </button>
-                    </div>
+                    <UiButton v-if="(receipt.secrets || receipt.newly_issued_secrets || []).length" class="mt-3" variant="outline" @click="openReceiptHandoff">
+                        保存接入凭据
+                    </UiButton>
+                    <p v-else class="mt-2 text-[11px] text-muted-foreground">密钥已隐藏；如需重置请进入应用详情。</p>
                 </div>
-                <p v-if="(receipt.secrets || receipt.newly_issued_secrets || []).length" class="form-help">请保存到应用服务端的秘密配置中。离开页面后清除；响应丢失时可在环境详情重置密钥。</p>
-                <p v-else class="form-help">浏览器 SPA 不使用客户端密钥。服务端 Web 如因请求重试未收到新密钥，请在环境详情重置后保存。</p>
+                <div v-else class="rounded-xl border border-border bg-muted/25 p-3">
+                    <p class="text-[11.5px] font-semibold">无 OIDC 客户端密钥</p>
+                    <p class="mt-1 text-[11px] text-muted-foreground">
+                        浏览器 SPA 使用 S256 PKCE，不持有客户端密钥。如后端需要校验访问令牌，请创建 API 内省凭据。
+                    </p>
+                </div>
+                <div class="rounded-xl border border-border p-3">
+                    <p class="text-[11.5px] font-semibold">API 内省凭据</p>
+                    <p class="mt-1 text-[11px] text-muted-foreground">
+                        注册不会自动创建。应用后端需要调用 <code class="mono">/oidc/introspect</code> 时，请到应用详情的“接入凭据”区创建。
+                    </p>
+                    <RouterLink
+                        class="ui-button ui-button-outline mt-3"
+                        :to="{ name: administrator ? 'admin-app' : 'developer-app', params: { id: receipt.application_id }, hash: '#credentials' }"
+                    >去创建 API 内省凭据</RouterLink>
+                </div>
                 <dl class="summary-list">
                     <div v-for="environment in receipt.environments" :key="environment.environment_id">
                         <dt>{{ environment.kind === 'development' ? '开发环境' : '生产环境' }} Client ID</dt>
@@ -602,6 +657,12 @@ async function copy(value: string, label: string) {
                 </div>
             </footer>
         </form>
+
+        <CredentialHandoffDrawer
+            v-model:open="handoffOpen"
+            :items="handoffItems"
+            @closed="clearReceiptSecrets"
+        />
 
         <section class="panel">
             <div class="table-toolbar">

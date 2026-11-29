@@ -465,6 +465,8 @@ pub struct EnvironmentWorkspace {
     pub client_id: String,
     pub primary_client_kind: crate::domain::identity::application::ClientKind,
     pub secret_revision: u64,
+    pub secret_configured: bool,
+    pub secret_updated_at: Option<u64>,
     pub revision: u64,
     pub lifecycle_epoch: u64,
     pub active_version_id: Option<Uuid>,
@@ -515,6 +517,7 @@ pub struct ReaderSummary {
     pub enabled: bool,
     pub revision: u64,
     pub created_at: u64,
+    pub updated_at: u64,
 }
 
 pub struct InvitationWrite {
