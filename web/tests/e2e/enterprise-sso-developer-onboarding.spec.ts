@@ -237,10 +237,12 @@ async function readReceipt(page: Page): Promise<{ appId: number; secret: string 
     await save.click()
     const dialog = page.getByRole('dialog', { name: '保存接入凭据' })
     await expect(dialog).toBeVisible()
-    const secrets = await dialog
+    // allTextContents crashes Firefox's content process on this drawer.
+    const secretText = await dialog
       .locator('[data-credential-kind="client_secret"] [data-credential-secret]')
-      .allTextContents()
-    secret = secrets[0]?.trim() ?? null
+      .first()
+      .textContent()
+    secret = secretText?.trim() ?? null
     await dialog.locator('#credential-handoff-ack').check()
     await dialog.getByRole('button', { name: '我已安全保存' }).click()
     await expect(dialog).toHaveCount(0)
