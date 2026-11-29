@@ -5,7 +5,7 @@
 - 后端：`cargo fmt --check`、`cargo check --all-targets`、`cargo clippy --all-targets --all-features -D warnings` 通过；个人概览/活动 1/1、开发者待办 1/1。
 - 前端：`check`、`lint`、`test`（228/228）、`build` 通过；新增工作台与账户概览单测。
 - 浏览器实测：普通成员登录 → 工作台显示访问/安全/近期活动、无角色待办 → 账户概览 → `/profile` 重定向到 `/account/profile`；管理员登录 → 工作台显示管理员待办、无开发者待办。
-- 开发者待办与普通成员无待办由 `dashboard-overview` 单测覆盖；未单独用开发者账号做浏览器实测。
+- 收尾：完整后端测试 277 通过；前端 228/228。开发者待办仍由 `dashboard-overview` 单测覆盖，未单独用开发者账号做浏览器实测。
 
 > 对应 Spec：`docs/specs/account-workbench-overview/spec.md`
 > 状态：已验收（2026-11-29，含未完整执行的场景说明）

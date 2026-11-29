@@ -5,7 +5,8 @@
 - 后端：`cargo fmt --check`、`cargo check --all-targets`、`cargo clippy --all-targets --all-features -D warnings` 通过；`identity_developer` 4/4 通过。
 - 前端：`check`、`lint`、`test`（221/221）、`build` 通过；新增交接抽屉与凭据卡单测。
 - 浏览器实测：注册服务端 Web 应用 → 回执显示 2 个客户端密钥 → 交接抽屉复制/下载/勾选保存 → 关闭后密钥隐藏 → 进入应用详情 `#credentials` → 创建默认内省凭据并交接 → 关闭后显示默认标记 → 重置客户端密钥 → 卡片显示“第 1 次轮换”和新时间。
-- 未浏览器实测：SPA 注册、Audience 变更、放弃交接；分别由 `credential-cards`、`credential-handoff` 单测覆盖。完整 E2E runner 需要 `COBOT_SSO_*` 环境，本轮只更新了选择器。
+- 收尾：完整后端测试 277 通过；Chromium 开发者 onboarding + 生产治理 E2E 2/2 通过，覆盖 Web/SPA 注册、客户端密钥一次交付且刷新后缺失、reader 创建、生产审批与分配。
+- 仍未浏览器实测：SPA 凭据卡、Audience 变更、放弃交接，分别由 `credential-cards`、`credential-handoff` 单测覆盖。
 
 > 对应 Spec：`docs/specs/oidc-credential-ux/spec.md`
 > 状态：已验收（2026-11-29，含未完整执行的场景说明）
