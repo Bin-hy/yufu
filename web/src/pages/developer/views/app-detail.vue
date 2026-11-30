@@ -20,7 +20,7 @@ import {
 } from '../api'
 import { searchAccounts } from '@/pages/admin/api'
 import { getAccessApp } from '@/pages/admin/api/access'
-import type { Environment, EnvironmentConfig, Reader } from '../api/type'
+import type { ChangeReceipt, Environment, EnvironmentConfig, Reader } from '../api/type'
 import { validateEnvironmentConfig } from '../api/validation'
 import FailureFeedback from '@/components/Feedback/failure-feedback.vue'
 import PageHeader from '@/components/workspace/page-header.vue'
@@ -239,10 +239,16 @@ async function recoverFailure() {
         if (!state.error.value && !mutation.failure.value?.outcomeUncertain) mutation.clearError()
     } finally { preserveEditor.value = false }
 }
-async function update(path: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown) {
+async function update(
+    path: string,
+    method: 'POST' | 'PUT' | 'PATCH',
+    body: unknown,
+    onReceipt?: (receipt: ChangeReceipt) => void,
+) {
     return mutation.run(
         () => changeApp(administrator.value, id.value, path, method, body, operationKey({ id: id.value, path, body })),
-        async () => {
+        async (receipt) => {
+            onReceipt?.(receipt)
             await state.refresh()
             readers.invalidate()
             deliveries.invalidate()
@@ -262,10 +268,24 @@ async function saveConfig() {
         writeError.value = problem
         return
     }
-    const saved = await update(`${envPath(env.value)}/config`, 'PUT', {
-        expected_revision: env.value.revision,
-        config: config.value,
-    })
+    const current = env.value
+    const saved = await update(
+        `${envPath(current)}/config`,
+        'PUT',
+        { expected_revision: current.revision, config: config.value },
+        (receipt) => {
+            if (!receipt.client_secret) return
+            showHandoff([
+                clientSecretHandoff({
+                    environmentId: current.environment_id,
+                    environmentKind: current.kind,
+                    clientId: String(receipt.summary.client_id ?? current.client_id),
+                    secret: receipt.client_secret,
+                    issuer: issuer.value,
+                }),
+            ])
+        },
+    )
     if (saved) emitToast({ type: 'success', message: '配置提案已保存' })
 }
 async function submit() {
@@ -673,6 +693,7 @@ const envStatus = computed(() => {
                             :readers="readers.data.value?.items ?? []"
                             :active-audience="env.active_config?.access_audience ?? null"
                             :pending="pending"
+                            :reader-allowed="env.primary_client_kind !== 'native'"
                             @create="createReader"
                             @reset="(reader) => readerChange(reader, true)"
                             @toggle="(reader) => readerChange(reader, false)"
