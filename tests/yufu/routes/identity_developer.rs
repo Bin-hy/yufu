@@ -687,6 +687,7 @@ async fn native_production_proposal_keeps_candidate_client_across_edits() {
         .iter()
         .find(|e| e["environment_id"] == prod.as_str())
         .unwrap();
+    assert_eq!(production["primary_client_kind"], "server_web");
     assert!(
         production["latest"]["candidate_client_id"]
             .as_str()
