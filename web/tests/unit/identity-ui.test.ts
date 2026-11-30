@@ -242,6 +242,9 @@ it('三个入口按当前资格显示，合作方无企业目录入口', () => {
     expect(navigationFor({ developer_enabled: false, administrator: false, super_administrator: false }).map(group => group.title)).toEqual(['账户中心'])
     expect(navigationFor({ developer_enabled: true, administrator: false, super_administrator: false }).map(group => group.title)).toEqual(['账户中心', '开发者控制台'])
     expect(navigationFor({ developer_enabled: false, administrator: true, super_administrator: false }).map(group => group.title)).toEqual(['账户中心', '企业管理'])
+    const items = (identity: Parameters<typeof navigationFor>[0]) => navigationFor(identity).flatMap(group => group.items)
+    expect(items({ developer_enabled: false, administrator: true, super_administrator: false }).some(item => item.name === 'admin-administrators')).toBe(false)
+    expect(items({ developer_enabled: false, administrator: true, super_administrator: true }).some(item => item.name === 'admin-administrators')).toBe(true)
 })
 
 it('只填名称与开发回调即可创建，自动标识和两环境 Audience 保持独立', async () => {

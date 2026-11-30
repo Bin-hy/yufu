@@ -45,6 +45,8 @@ pub enum IdentityOperation {
     AuditRead,
     DeliveryRead,
     DeliveryRetry,
+    AdministratorRead,
+    AdministratorChange,
 }
 impl IdentityOperation {
     pub const ALL: &[Self] = &[
@@ -91,6 +93,8 @@ impl IdentityOperation {
         Self::AuditRead,
         Self::DeliveryRead,
         Self::DeliveryRetry,
+        Self::AdministratorRead,
+        Self::AdministratorChange,
     ];
     pub fn registration(self) -> (&'static str, &'static str) {
         match self {
@@ -151,6 +155,8 @@ impl IdentityOperation {
             Self::ApplicationTestUserBatch => {
                 ("PATCH", "/admin/apps/{id}/environments/{env}/test-users")
             }
+            Self::AdministratorRead => ("GET", "/admin/administrators"),
+            Self::AdministratorChange => ("PATCH", "/admin/administrators/{id}"),
         }
     }
     /// Only used when the operation is first registered during upgrade.
@@ -195,6 +201,58 @@ impl IdentityOperation {
                 ("PATCH", "/application")
             }
             Self::GroupMemberBatch => ("PATCH", "/user/role"),
+            Self::AdministratorRead | Self::AdministratorChange => self.registration(),
+        }
+    }
+    /// Delegated enterprise administrators receive every management operation
+    /// except deployment-level settings and administrator delegation itself.
+    pub const fn delegable(self) -> bool {
+        match self {
+            Self::SiteSettingsRead
+            | Self::SiteSettingsSave
+            | Self::SiteSettingsReset
+            | Self::SiteAssetUpload
+            | Self::SiteAssetPreview
+            | Self::AdministratorRead
+            | Self::AdministratorChange => false,
+            Self::ExternalProviderRead
+            | Self::ExternalProviderConfigure
+            | Self::InvitationIssue
+            | Self::InvitationRevoke
+            | Self::PasswordResetIssue
+            | Self::PasswordResetRevoke
+            | Self::AccountRead
+            | Self::AccountEnable
+            | Self::AccountDeveloper
+            | Self::ApplicationRead
+            | Self::ApplicationConfigure
+            | Self::ApplicationReview
+            | Self::ApplicationLifecycle
+            | Self::ApplicationOwner
+            | Self::CollaborationCandidate
+            | Self::GroupRead
+            | Self::GroupCreate
+            | Self::GroupConfigure
+            | Self::GroupMember
+            | Self::GroupDelete
+            | Self::ApplicationAssignment
+            | Self::ApplicationTestUser
+            | Self::AccessAssignmentBatch
+            | Self::GroupMemberBatch
+            | Self::ApplicationTestUserBatch
+            | Self::ApplicationRegister
+            | Self::ApplicationActivate
+            | Self::ApplicationMetadata
+            | Self::ApplicationSecret
+            | Self::ReaderRead
+            | Self::ReaderCreate
+            | Self::ReaderChange
+            | Self::MigrationRead
+            | Self::MigrationScan
+            | Self::MigrationAdopt
+            | Self::AuditRead
+            | Self::DeliveryRead
+            | Self::DeliveryRetry => true,
         }
     }
 }
@@ -215,5 +273,18 @@ mod tests {
             IdentityOperation::InvitationIssue.registration(),
             IdentityOperation::InvitationRevoke.registration()
         );
+    }
+    #[test]
+    fn administrator_and_site_settings_operations_are_not_delegable() {
+        assert!(!IdentityOperation::AdministratorRead.delegable());
+        assert!(!IdentityOperation::AdministratorChange.delegable());
+        assert!(!IdentityOperation::SiteSettingsRead.delegable());
+        assert!(!IdentityOperation::SiteSettingsSave.delegable());
+        assert!(!IdentityOperation::SiteSettingsReset.delegable());
+        assert!(!IdentityOperation::SiteAssetUpload.delegable());
+        assert!(!IdentityOperation::SiteAssetPreview.delegable());
+        assert!(IdentityOperation::ApplicationReview.delegable());
+        assert!(IdentityOperation::AccountRead.delegable());
+        assert!(IdentityOperation::CollaborationCandidate.delegable());
     }
 }

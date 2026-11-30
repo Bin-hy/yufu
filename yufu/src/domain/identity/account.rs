@@ -123,6 +123,22 @@ pub struct InvitationPage {
     pub items: Vec<InvitationView>,
     pub next: Option<String>,
 }
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EnterpriseAdministratorSummary {
+    pub user_id: i32,
+    pub username: String,
+    pub nickname: String,
+    pub enabled: bool,
+    pub source: String,
+    pub revision: u64,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct EnterpriseAdministratorPage {
+    pub items: Vec<EnterpriseAdministratorSummary>,
+    pub next: Option<i32>,
+}
 impl InvitationSnapshot {
     pub fn validate(
         &self,

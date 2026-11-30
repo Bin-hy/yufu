@@ -11,6 +11,7 @@ use yufu::{
         error::IdentityError,
     },
     service::identity::{
+        account::AccountService,
         application::{ApplicationMutation, ApplicationService},
         repository::*,
     },
@@ -56,8 +57,14 @@ async fn second_developer(f: &IdentityFixture, administrator: bool) -> i32 {
     };
     tx.commit().await.unwrap();
     if administrator {
-        f.db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-            "UPDATE \"user\" SET role_id=(SELECT role_id FROM \"user\" WHERE username='identity-admin') WHERE id=$1", [user.user_id.into()])).await.unwrap();
+        let accounts =
+            AccountService::new(Arc::new(repository(f)), f.clock.clone(), f.config.clone())
+                .unwrap();
+        let root = evidence(f, admin_id(f).await).await;
+        accounts
+            .set_administrator(&root, user.user_id, true, 0, Uuid::new_v4(), &budget(f))
+            .await
+            .unwrap();
     }
     user.user_id
 }

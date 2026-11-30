@@ -292,7 +292,11 @@ onBeforeUnmount(() => {
             <p v-else-if="error" class="entity-picker-state text-destructive" role="alert">
                 {{ error }}
             </p>
-            <p v-else-if="!options.length" class="entity-picker-state">{{ emptyText }}</p>
+            <template v-else-if="!options.length">
+                <slot name="empty" :query="query">
+                    <p class="entity-picker-state">{{ emptyText }}</p>
+                </slot>
+            </template>
             <template v-else>
                 <button
                     v-for="(option, index) in options"

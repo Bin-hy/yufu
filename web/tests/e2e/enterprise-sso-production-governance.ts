@@ -167,41 +167,20 @@ async function acceptInvitation(
 async function grantEnterpriseAdministrator(
   request: APIRequestContext,
   cfg: SsoConfig,
-  rootPassword: string,
   userId: number,
-): Promise<number> {
-  const login = await request.post(cfg.opOrigin + '/api/v1/login', {
-    headers: {
-      origin: cfg.opOrigin,
-      'x-csrf-token': await csrf(request, cfg, '/api/v1/csrf'),
-    },
-    data: { username: cfg.username, password: rootPassword },
-  })
-  const session = await json<{ access_token: string; csrf_token: string }>(login)
+): Promise<void> {
   const listed = await request.get(
-    cfg.opOrigin + '/api/v1/authority?page_number=1&page_size=500',
-    { headers: { authorization: 'Bearer ' + session.access_token } },
+    cfg.opOrigin + `/api/v1/admin/accounts?q=${userId}&limit=25`,
   )
-  const authorities = (await json<{ data_list: { id: number; name: string; authority_uri: string }[] }>(listed))
-    .data_list.filter(
-      (authority) =>
-        String(authority.name).startsWith('identity.uri:') &&
-        String(authority.authority_uri).startsWith('/admin/'),
-    )
-  assert.ok(authorities.length > 0, 'identity administrator authorities must exist')
-  for (const authority of authorities) {
-    await json(
-      await request.post(cfg.opOrigin + '/api/v1/user_authority_override', {
-        headers: {
-          authorization: 'Bearer ' + session.access_token,
-          origin: cfg.opOrigin,
-          'x-csrf-token': session.csrf_token,
-        },
-        data: { user_id: userId, authority_id: authority.id, allow: true },
-      }),
-    )
-  }
-  return authorities.length
+  const page = await json<{ items: { user_id: number; revision: number }[] }>(listed)
+  const account = page.items.find((item) => item.user_id === userId)
+  assert.ok(account, `account ${userId} must exist`)
+  await json(
+    await write(request, cfg, 'PATCH', `/admin/administrators/${userId}`, {
+      present: true,
+      expected_revision: account.revision,
+    }),
+  )
 }
 
 async function createGroup(
@@ -530,6 +509,25 @@ async function getApproval(
   )
 }
 
+async function describeAuthPage(page: Page): Promise<string> {
+  const buttons = await page
+    .getByRole('button')
+    .allTextContents()
+    .then((labels) => labels.map((label) => label.trim()).filter(Boolean))
+    .catch(() => [])
+  const body = await page
+    .locator('body')
+    .innerText({ timeout: 2_000 })
+    .then((text) => text.replace(/\s+/g, ' ').trim().slice(0, 400))
+    .catch(() => '')
+  const cookieNames = await page
+    .context()
+    .cookies()
+    .then((cookies) => cookies.map((cookie) => cookie.name).sort())
+    .catch(() => [])
+  return `url=${page.url()} buttons=${JSON.stringify(buttons)} cookies=${cookieNames.join(',') || '-'} body=${JSON.stringify(body)}`
+}
+
 async function requireConsentAndSignIn(
   page: Page,
   account: OnboardedAccount,
@@ -540,7 +538,10 @@ async function requireConsentAndSignIn(
   await Promise.race([
     username.waitFor({ state: 'visible' }),
     consent.waitFor({ state: 'visible' }),
-  ])
+  ]).catch(async (error: unknown) => {
+    const reason = error instanceof Error ? error.message.split('\n')[0] : String(error)
+    throw new Error(`neither sign-in nor consent appeared (${reason}); ${await describeAuthPage(page)}`)
+  })
 
   if (await username.isVisible()) {
     await username.fill(account.username)
@@ -548,7 +549,12 @@ async function requireConsentAndSignIn(
     await page.getByRole('button', { name: '登录', exact: true }).click()
   }
 
-  await consent.waitFor({ state: 'visible' })
+  await consent
+    .waitFor({ state: 'visible', timeout: 45_000 })
+    .catch(async (error: unknown) => {
+      const reason = error instanceof Error ? error.message.split('\n')[0] : String(error)
+      throw new Error(`consent prompt did not appear (${reason}); ${await describeAuthPage(page)}`)
+    })
   await consent.click()
   await page.getByTestId('display-name').waitFor({ state: 'visible' })
 }
@@ -606,8 +612,8 @@ export async function runProductionGovernanceScenario(browser: Browser, engine: 
     const reviewerAccount = onboarded.find((account) => account.username === reviewer.username)!
     const assigned = onboarded.find((account) => account.username === assignedUser.username)!
     const unassigned = onboarded.find((account) => account.username === unassignedUser.username)!
-    await grantEnterpriseAdministrator(rootPage.request, cfg, cfg.password, developerAccount.userId)
-    await grantEnterpriseAdministrator(rootPage.request, cfg, cfg.password, reviewerAccount.userId)
+    await grantEnterpriseAdministrator(rootPage.request, cfg, developerAccount.userId)
+    await grantEnterpriseAdministrator(rootPage.request, cfg, reviewerAccount.userId)
 
     const group = await createGroup(rootPage.request, cfg, `Production users ${suffix}`)
     await addGroupMember(rootPage.request, cfg, group.groupId, assigned.userId, group.revision)

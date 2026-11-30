@@ -8,12 +8,15 @@ pub use super::repository_account::initialize_provider;
 #[path = "account_actions.rs"]
 mod actions;
 pub use actions::*;
+#[path = "administrator_governance.rs"]
+mod administrator;
 #[path = "account_governance.rs"]
 mod governance;
 #[path = "account_invitations.rs"]
 mod invitations;
 #[path = "account_password.rs"]
 mod password;
+pub use administrator::AdministratorChangeResult;
 pub use governance::AccountChangeResult;
 
 /// Reload after acquiring account/root barriers; a pre-lock guard is never

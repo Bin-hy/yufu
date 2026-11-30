@@ -5,6 +5,10 @@ use super::identity_support::*;
 use axum::http::header::SET_COOKIE;
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use uuid::Uuid;
+use yufu::domain::identity::account::IssuedSecret;
+use yufu::service::identity::account::AccountService;
 
 fn write(
     f: &IdentityFixture,
@@ -67,8 +71,25 @@ async fn identity_actions_http_admin_authorization_is_method_specific_and_deny_w
         .await
         .unwrap();
     assert_eq!(response.status(), 403);
-    f.db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-        "INSERT INTO user_authority (user_id,authority_id,allow,create_time,update_time) SELECT $1,id,true,NOW(),NOW() FROM authority WHERE method='POST' AND authority_uri='/admin/invitations'",[member.user_id.into()])).await.unwrap();
+    let accounts =
+        AccountService::new(Arc::new(repository(&f)), f.clock.clone(), f.config.clone()).unwrap();
+    let (_, root_secret) = center_secret(&f, actor).await;
+    let root_evidence = write_evidence(
+        &f,
+        Some(&root_secret),
+        &IssuedSecret::from_entropy([21; 32]).into_response(),
+    );
+    accounts
+        .set_administrator(
+            &root_evidence,
+            member.user_id,
+            true,
+            0,
+            Uuid::new_v4(),
+            &budget(&f),
+        )
+        .await
+        .unwrap();
     let granted = invitation(&f, &ordinary, &ordinary_csrf).await;
     assert!(granted["secret"].is_string());
     f.db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
