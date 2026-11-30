@@ -7,7 +7,7 @@ use crate::domain::identity::{
     operation::IdentityOperation,
     session::IdentityRevocationScope,
 };
-use change::{MutationUnit, authorize};
+use change::{MutationUnit, authorize, creates_candidate};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -420,10 +420,12 @@ impl ApplicationService {
                     config,
                     ..
                 } => {
-                    environment(&workspace, *environment_id)?.primary_client_kind
-                        != config.client_kind
-                        && config.client_kind
-                            == crate::domain::identity::application::ClientKind::ServerWeb
+                    config.client_kind
+                        == crate::domain::identity::application::ClientKind::ServerWeb
+                        && creates_candidate(
+                            environment(&workspace, *environment_id)?,
+                            config.client_kind,
+                        )
                 }
                 _ => false,
             };

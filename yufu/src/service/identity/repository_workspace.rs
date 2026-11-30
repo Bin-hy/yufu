@@ -79,7 +79,7 @@ impl PgSecurityTransaction {
         for group in self.identity_rows("SELECT group_id FROM identity_app_assignment WHERE application_id=$1 AND group_id IS NOT NULL ORDER BY group_id", vec![application_id.into()]).await? {
             keys.push(IdentityLockKey::Group(get(&group, "group_id")?));
         }
-        let rows = self.identity_rows("SELECT e.id,e.kind,e.revision,e.lifecycle_epoch,e.active_version_id,c.client_id,c.public_client,c.secret_revision,c.client_secret_hash IS NOT NULL AND c.client_secret_hash <> '' AS secret_configured,(EXTRACT(EPOCH FROM c.update_time)*1000)::bigint AS secret_updated_at_ms,v.id AS version_id,v.version,v.payload,vc.client_id AS candidate_client_id,av.payload AS active_payload,(SELECT p.id FROM identity_app_approval p WHERE p.environment_id=e.id AND p.status='pending' ORDER BY p.created_at DESC LIMIT 1) AS pending_approval FROM identity_app_environment e JOIN oauth_client c ON c.id=e.oauth_client_id AND c.environment_id=e.id JOIN LATERAL (SELECT * FROM identity_app_config_version v WHERE v.environment_id=e.id ORDER BY v.version DESC LIMIT 1) v ON TRUE LEFT JOIN oauth_client vc ON vc.id=v.candidate_oauth_client_id LEFT JOIN identity_app_config_version av ON av.id=e.active_version_id AND av.environment_id=e.id WHERE e.application_id=$1 ORDER BY e.kind", vec![application_id.into()]).await?;
+        let rows = self.identity_rows("SELECT e.id,e.kind,e.revision,e.lifecycle_epoch,e.active_version_id,c.client_id,c.public_client,c.secret_revision,c.client_secret_hash IS NOT NULL AND c.client_secret_hash <> '' AS secret_configured,(EXTRACT(EPOCH FROM c.update_time)*1000)::bigint AS secret_updated_at_ms,v.id AS version_id,v.version,v.payload,vc.client_id AS candidate_client_id,av.payload AS active_payload,iv.payload AS initial_payload,(SELECT p.id FROM identity_app_approval p WHERE p.environment_id=e.id AND p.status='pending' ORDER BY p.created_at DESC LIMIT 1) AS pending_approval FROM identity_app_environment e JOIN oauth_client c ON c.id=e.oauth_client_id AND c.environment_id=e.id JOIN LATERAL (SELECT * FROM identity_app_config_version v WHERE v.environment_id=e.id ORDER BY v.version DESC LIMIT 1) v ON TRUE LEFT JOIN oauth_client vc ON vc.id=v.candidate_oauth_client_id LEFT JOIN identity_app_config_version av ON av.id=e.active_version_id AND av.environment_id=e.id JOIN LATERAL (SELECT payload FROM identity_app_config_version iv WHERE iv.environment_id=e.id ORDER BY iv.version ASC LIMIT 1) iv ON TRUE WHERE e.application_id=$1 ORDER BY e.kind", vec![application_id.into()]).await?;
         let mut environments = Vec::new();
         for row in rows {
             let environment_id = get(&row, "id")?;
@@ -93,11 +93,17 @@ impl PgSecurityTransaction {
                     EnvironmentConfig::from_payload(payload, kind, true).map(|c| c.to_input())
                 })
                 .transpose()?;
+            let initial_config =
+                EnvironmentConfig::from_payload(get(&row, "initial_payload")?, kind, false)?;
+            let primary_client_kind = active_config
+                .as_ref()
+                .map(|config| config.client_kind)
+                .unwrap_or(initial_config.client_kind);
             environments.push(EnvironmentWorkspace {
                 environment_id,
                 kind,
                 client_id: get(&row, "client_id")?,
-                primary_client_kind: config.client_kind,
+                primary_client_kind,
                 secret_revision: unsigned(get(&row, "secret_revision")?)?,
                 secret_configured: get(&row, "secret_configured")?,
                 secret_updated_at: Some(

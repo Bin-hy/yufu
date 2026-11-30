@@ -1,6 +1,14 @@
 //! Lock planning, policy rechecks and atomic application changes.
 use super::*;
 
+pub(super) fn creates_candidate(
+    env: &EnvironmentWorkspace,
+    kind: crate::domain::identity::application::ClientKind,
+) -> bool {
+    env.primary_client_kind != kind
+        && !(env.latest.config.client_kind == kind && env.latest.candidate_client_id.is_some())
+}
+
 pub(super) async fn authorize(
     tx: &mut dyn IdentityTransaction,
     actor: &VerifiedActor,
@@ -311,7 +319,14 @@ impl MutationUnit<'_> {
                 let config = config
                     .clone()
                     .validate(env.kind, env.kind == AppEnvironmentKind::Development)?;
-                let candidate = if env.primary_client_kind != config.client_kind {
+                let reuse_candidate = if !creates_candidate(env, config.client_kind)
+                    && env.latest.config.client_kind == config.client_kind
+                {
+                    env.latest.candidate_client_id.clone()
+                } else {
+                    None
+                };
+                let candidate = if creates_candidate(env, config.client_kind) {
                     let IdentityWriteResult::Client {
                         oauth_client_id, ..
                     } = tx
@@ -354,9 +369,9 @@ impl MutationUnit<'_> {
                 summary["version_id"] = serde_json::json!(self.prepared.version_id);
                 summary["revision"] = serde_json::json!(revision);
                 summary["client_id"] = serde_json::json!(if candidate.is_some() {
-                    &self.prepared.candidate_client_id
+                    self.prepared.candidate_client_id.clone()
                 } else {
-                    &env.client_id
+                    reuse_candidate.unwrap_or_else(|| env.client_id.clone())
                 });
             }
             ApplicationMutation::SubmitProduction {

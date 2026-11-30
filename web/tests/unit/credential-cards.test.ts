@@ -86,6 +86,7 @@ it('内省凭据默认选择最早启用且匹配 Audience 的凭据', async () 
             ],
             activeAudience: 'urn:app:api',
             pending: false,
+            readerAllowed: true,
         },
     })
     wrappers.push(card)
@@ -109,6 +110,7 @@ it('停用默认凭据后默认标记移动到下一个可用凭据', async () =
             ],
             activeAudience: 'urn:app:api',
             pending: false,
+            readerAllowed: true,
         },
     })
     wrappers.push(card)
@@ -121,11 +123,27 @@ it('停用默认凭据后默认标记移动到下一个可用凭据', async () =
 
 it('无生效 Audience 时禁用创建并提示先完成配置', async () => {
     const card = mount(IntrospectionCredentialCard, {
-        props: { readers: [], activeAudience: null, pending: false },
+        props: { readers: [], activeAudience: null, pending: false, readerAllowed: true },
     })
     wrappers.push(card)
     await flushPromises()
     expect(card.text()).toContain('先完成配置')
     const create = card.findAll('button').find((button) => button.text().includes('创建默认凭据'))!
     expect(create.attributes('disabled')).toBeDefined()
+})
+
+it('原生客户端不提供内省凭据创建入口', async () => {
+    const card = mount(IntrospectionCredentialCard, {
+        props: {
+            readers: [],
+            activeAudience: 'urn:app:api',
+            pending: false,
+            readerAllowed: false,
+        },
+    })
+    wrappers.push(card)
+    await flushPromises()
+    expect(card.text()).toContain('原生客户端不提供 API 内省凭据')
+    const create = card.findAll('button').find((button) => button.text().includes('创建默认凭据'))
+    expect(create?.attributes('disabled')).toBeDefined()
 })

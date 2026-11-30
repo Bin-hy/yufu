@@ -8,6 +8,7 @@ const props = defineProps<{
     readers: Reader[]
     activeAudience: string | null
     pending: boolean
+    readerAllowed: boolean
 }>()
 const emit = defineEmits<{
     create: []
@@ -29,6 +30,7 @@ const additional = computed(() =>
     sorted.value.filter((reader) => reader.id !== defaultReader.value?.id),
 )
 const hasActiveAudience = computed(() => !!props.activeAudience)
+const canCreate = computed(() => props.readerAllowed && hasActiveAudience.value)
 
 function mismatched(reader: Reader) {
     return !!props.activeAudience && reader.approved_audience !== props.activeAudience
@@ -56,7 +58,7 @@ function lastReset(reader: Reader) {
             <UiButton
                 variant="outline"
                 size="sm"
-                :disabled="pending || !hasActiveAudience"
+                :disabled="pending || !canCreate"
                 @click="emit('create')"
             >
                 <Plus :size="13" aria-hidden="true" />
@@ -64,7 +66,11 @@ function lastReset(reader: Reader) {
             </UiButton>
         </header>
 
-        <p v-if="!hasActiveAudience" class="inline-notice is-warning">
+        <p v-if="!readerAllowed" class="inline-notice is-warning">
+            <ShieldAlert :size="14" class="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
+            桌面/CLI 原生客户端不提供 API 内省凭据。
+        </p>
+        <p v-else-if="!hasActiveAudience" class="inline-notice is-warning">
             <ShieldAlert :size="14" class="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
             此环境尚未生效配置，先完成配置后才能创建 API 内省凭据。
         </p>
@@ -90,10 +96,10 @@ function lastReset(reader: Reader) {
                     <UiButton variant="ghost" size="sm" :disabled="pending" @click="emit('copy', defaultReader)">
                         <Copy :size="12" aria-hidden="true" />复制 ID
                     </UiButton>
-                    <UiButton variant="ghost" size="sm" :disabled="pending" @click="emit('reset', defaultReader)">
+                    <UiButton v-if="readerAllowed" variant="ghost" size="sm" :disabled="pending" @click="emit('reset', defaultReader)">
                         <RefreshCw :size="12" aria-hidden="true" />重置秘密
                     </UiButton>
-                    <UiButton variant="ghost" size="sm" :disabled="pending" @click="emit('toggle', defaultReader)">
+                    <UiButton v-if="readerAllowed" variant="ghost" size="sm" :disabled="pending" @click="emit('toggle', defaultReader)">
                         {{ defaultReader.enabled ? '停用' : '启用' }}
                     </UiButton>
                 </div>
@@ -132,14 +138,14 @@ function lastReset(reader: Reader) {
                     <UiButton variant="ghost" size="sm" :disabled="pending" @click="emit('copy', reader)">
                         <Copy :size="12" aria-hidden="true" />复制 ID
                     </UiButton>
-                    <UiButton variant="ghost" size="sm" :disabled="pending" @click="emit('reset', reader)">
+                    <UiButton v-if="readerAllowed" variant="ghost" size="sm" :disabled="pending" @click="emit('reset', reader)">
                         <RefreshCw :size="12" aria-hidden="true" />重置秘密
                     </UiButton>
-                    <UiButton variant="ghost" size="sm" :disabled="pending" @click="emit('toggle', reader)">
+                    <UiButton v-if="readerAllowed" variant="ghost" size="sm" :disabled="pending" @click="emit('toggle', reader)">
                         {{ reader.enabled ? '停用' : '启用' }}
                     </UiButton>
                     <UiButton
-                        v-if="mismatched(reader)"
+                        v-if="readerAllowed && mismatched(reader)"
                         variant="outline"
                         size="sm"
                         :disabled="pending"
