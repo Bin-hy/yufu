@@ -597,3 +597,169 @@ async fn native_application_registration_has_no_secret_and_rejects_origins() {
     assert!(!response.status().is_success());
     f.close().await;
 }
+
+#[tokio::test]
+async fn native_production_proposal_keeps_candidate_client_across_edits() {
+    let f = IdentityFixture::start().await;
+    let mut cookies = BrowserCookies::default();
+    let csrf = http_login(&f, &mut cookies).await;
+    enable_developer(&f).await;
+    let registered: Value = write(&f, &cookies, &csrf, "/developer/apps")
+        .header("idempotency-key", "native-reconfig-register")
+        .json(&request("native-reconfig", ClientKind::ServerWeb))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let app = registered["application_id"].as_i64().unwrap();
+    let prod = registered["environments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "production")
+        .unwrap()["environment_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let path = format!("/developer/apps/{app}/environments/{prod}/config");
+    let mut first_config =
+        config(AppEnvironmentKind::Production, ClientKind::Native, false).to_input();
+    first_config.redirect_uris = vec!["http://127.0.0.1/callback".into()];
+    first_config.post_logout_redirect_uris = vec![];
+    let saved = f
+        .client
+        .put(format!("{}/api/v1{path}", f.base_url))
+        .header("cookie", cookies.header())
+        .header("origin", &f.base_url)
+        .header("x-csrf-token", &csrf)
+        .header("idempotency-key", "native-reconfig-first")
+        .json(&json!({"expected_revision": 0, "config": first_config}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        saved.status(),
+        200,
+        "first: {}",
+        saved.text().await.unwrap()
+    );
+
+    let mut updated = config(AppEnvironmentKind::Production, ClientKind::Native, false).to_input();
+    updated.redirect_uris = vec!["http://127.0.0.1/callback".into()];
+    updated.post_logout_redirect_uris = vec!["http://127.0.0.1/logged-out".into()];
+    let saved = f
+        .client
+        .put(format!("{}/api/v1{path}", f.base_url))
+        .header("cookie", cookies.header())
+        .header("origin", &f.base_url)
+        .header("x-csrf-token", &csrf)
+        .header("idempotency-key", "native-reconfig-second")
+        .json(&json!({"expected_revision": 1, "config": updated}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        saved.status(),
+        200,
+        "second: {}",
+        saved.text().await.unwrap()
+    );
+
+    let detail: Value = f
+        .client
+        .get(format!("{}/api/v1/developer/apps/{app}", f.base_url))
+        .header("cookie", cookies.header())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let production = detail["environments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["environment_id"] == prod.as_str())
+        .unwrap();
+    assert!(
+        production["latest"]["candidate_client_id"]
+            .as_str()
+            .is_some()
+    );
+
+    let saved = f
+        .client
+        .put(format!("{}/api/v1{path}", f.base_url))
+        .header("cookie", cookies.header())
+        .header("origin", &f.base_url)
+        .header("x-csrf-token", &csrf)
+        .header("idempotency-key", "native-reconfig-third")
+        .json(&json!({"expected_revision": 2, "config": updated}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        saved.status(),
+        200,
+        "third: {}",
+        saved.text().await.unwrap()
+    );
+    f.close().await;
+}
+
+#[tokio::test]
+async fn native_primary_production_config_updates_without_candidate_client() {
+    let f = IdentityFixture::start().await;
+    let mut cookies = BrowserCookies::default();
+    let csrf = http_login(&f, &mut cookies).await;
+    enable_developer(&f).await;
+    let registered: Value = write(&f, &cookies, &csrf, "/developer/apps")
+        .header("idempotency-key", "native-primary-register")
+        .json(&native_request("native-primary"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let app = registered["application_id"].as_i64().unwrap();
+    let prod = registered["environments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "production")
+        .unwrap()["environment_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let path = format!("/developer/apps/{app}/environments/{prod}/config");
+    let mut config = config(AppEnvironmentKind::Production, ClientKind::Native, false).to_input();
+    config.redirect_uris = vec!["http://127.0.0.1/callback".into()];
+    config.post_logout_redirect_uris = vec!["http://127.0.0.1/logged-out".into()];
+    let saved = f
+        .client
+        .put(format!("{}/api/v1{path}", f.base_url))
+        .header("cookie", cookies.header())
+        .header("origin", &f.base_url)
+        .header("x-csrf-token", &csrf)
+        .header("idempotency-key", "native-primary-save")
+        .json(&json!({"expected_revision": 0, "config": config}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        saved.status(),
+        200,
+        "native primary: {}",
+        saved.text().await.unwrap()
+    );
+    f.close().await;
+}

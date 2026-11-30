@@ -174,8 +174,21 @@ impl PgSecurityTransaction {
                 let config =
                     EnvironmentConfig::from_payload(version.config.to_payload()?, kind, false)?;
                 let active: Option<Uuid> = get(&env, "active_version_id")?;
+                // A production proposal keeps its candidate client across edits until it
+                // is activated, so later versions of the same kind inherit that candidate.
+                let mut candidate = version.candidate_client_id;
+                if candidate.is_none() {
+                    let rows = self.identity_rows("SELECT v.payload,v.candidate_oauth_client_id FROM identity_app_config_version v WHERE v.environment_id=$1 AND v.candidate_oauth_client_id IS NOT NULL AND v.candidate_oauth_client_id<>(SELECT oauth_client_id FROM identity_app_environment WHERE id=$1) ORDER BY v.version DESC LIMIT 1", vec![version.environment_id.into()]).await?;
+                    if let Some(row) = rows.first() {
+                        let latest =
+                            EnvironmentConfig::from_payload(get(row, "payload")?, kind, false)?;
+                        if latest.client_kind == config.client_kind {
+                            candidate = get(row, "candidate_oauth_client_id")?;
+                        }
+                    }
+                }
                 if get::<bool>(&env, "public_client")? == config.permits_client_secret()
-                    && version.candidate_client_id.is_none()
+                    && candidate.is_none()
                 {
                     return Err(IdentityError::InvalidInput);
                 }
@@ -189,12 +202,12 @@ impl PgSecurityTransaction {
                     let current =
                         EnvironmentConfig::from_payload(get(&row, "payload")?, kind, true)?;
                     if requires_candidate_client(current.client_kind, config.client_kind)
-                        && version.candidate_client_id.is_none()
+                        && candidate.is_none()
                     {
                         return Err(IdentityError::InvalidInput);
                     }
                 }
-                if let Some(candidate) = version.candidate_client_id {
+                if let Some(candidate) = candidate {
                     let row = self.identity_one("SELECT public_client FROM oauth_client WHERE id=$1 AND environment_id=$2 AND management_state='managed' AND id<>(SELECT oauth_client_id FROM identity_app_environment WHERE id=$2)",vec![candidate.into(),version.environment_id.into()]).await?;
                     if get::<bool>(&row, "public_client")? == config.permits_client_secret() {
                         return Err(IdentityError::InvalidInput);
@@ -206,7 +219,7 @@ impl PgSecurityTransaction {
                     version.environment_id,
                     get(&row, "next_version")?,
                     &config,
-                    version.candidate_client_id,
+                    candidate,
                     version.actor_id,
                     at,
                 )
