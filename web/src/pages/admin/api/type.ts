@@ -1,5 +1,7 @@
 import type { Registration, Assignment } from '@/pages/developer/api/type'
 export interface EnterpriseAccount { user_id: number; username: string; nickname: string; enabled: boolean; person_kind: string; developer_enabled: boolean; revision: number }
+export interface EnterpriseAdministrator { user_id: number; username: string; nickname: string; enabled: boolean; source: 'super' | 'delegated'; revision: number }
+export interface AdministratorChange { user_id: number; administrator: boolean; super_administrator: boolean; revision: number; changed: boolean }
 export interface GroupMember { user_id: number; username: string; nickname: string }
 export interface ApplicationLabel { application_id: number; name: string }
 export interface Group { group_id: string; name: string; description: string | null; revision: number; members: number[]; member_profiles?: GroupMember[]; application_ids: number[]; application_labels?: ApplicationLabel[] }

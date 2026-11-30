@@ -153,6 +153,12 @@ pub trait IdentityTransaction: SecurityTransaction {
         limit: u32,
         search: Option<&str>,
     ) -> Result<Vec<CollaborationCandidate>, IdentityError>;
+    async fn enterprise_administrators(
+        &mut self,
+        after: i32,
+        limit: u32,
+        search: Option<&str>,
+    ) -> Result<Vec<crate::domain::identity::account::EnterpriseAdministratorSummary>, IdentityError>;
     async fn administrator_application_ids(
         &mut self,
         after: i32,
@@ -691,6 +697,12 @@ pub enum IdentityWrite {
     SetAccount {
         account: AccountSnapshot,
         expected_revision: u64,
+    },
+    SetEnterpriseAdministrator {
+        user_id: i32,
+        present: bool,
+        expected_revision: u64,
+        actor_id: i32,
     },
     ChangePassword {
         user_id: i32,

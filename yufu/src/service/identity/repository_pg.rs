@@ -255,6 +255,16 @@ impl IdentityTransaction for PgSecurityTransaction {
         self.identity_collaboration_candidates(requester_id, after, limit, search)
             .await
     }
+    async fn enterprise_administrators(
+        &mut self,
+        after: i32,
+        limit: u32,
+        search: Option<&str>,
+    ) -> Result<Vec<crate::domain::identity::account::EnterpriseAdministratorSummary>, IdentityError>
+    {
+        self.identity_enterprise_administrators(after, limit, search)
+            .await
+    }
     async fn administrator_application_ids(
         &mut self,
         after: i32,
@@ -393,8 +403,8 @@ impl IdentityTransaction for PgSecurityTransaction {
     ) -> Result<(), IdentityError> {
         let (method, route) = operation.registration();
         let rows = self.identity_rows(
-            "SELECT EXISTS (SELECT 1 FROM \"user\" u JOIN authority a ON a.method=$3 AND a.authority_uri=$4 WHERE u.id=$1 AND u.enabled AND u.auth_epoch=$2 AND COALESCE((SELECT ua.allow FROM user_authority ua WHERE ua.user_id=u.id AND ua.authority_id=a.id), EXISTS (SELECT 1 FROM authority_role ar WHERE ar.role_id=u.role_id AND ar.authority_id=a.id) OR EXISTS (SELECT 1 FROM role r WHERE r.id=u.role_id AND r.name=$5))) AS allowed",
-            vec![actor.account().user_id.into(), signed(actor.account().auth_epoch)?.into(), method.into(), route.into(), crate::entity::role::RoleEnum::Superadmin.get_name().into()],
+            "SELECT EXISTS (SELECT 1 FROM \"user\" u JOIN authority a ON a.method=$3 AND a.authority_uri=$4 WHERE u.id=$1 AND u.enabled AND u.auth_epoch=$2 AND NOT EXISTS (SELECT 1 FROM user_authority ua WHERE ua.user_id=u.id AND ua.authority_id=a.id AND ua.allow=false) AND (EXISTS (SELECT 1 FROM role r WHERE r.id=u.role_id AND r.name=$5) OR ($6 AND EXISTS (SELECT 1 FROM identity_enterprise_administrator d WHERE d.user_id=u.id)))) AS allowed",
+            vec![actor.account().user_id.into(), signed(actor.account().auth_epoch)?.into(), method.into(), route.into(), crate::entity::role::RoleEnum::Superadmin.get_name().into(), operation.delegable().into()],
         ).await?;
         if get::<bool>(
             rows.first().ok_or(IdentityError::DependencyUnavailable)?,
@@ -690,6 +700,7 @@ impl IdentityTransaction for PgSecurityTransaction {
             command @ (IdentityWrite::CreateAccount(_)
             | IdentityWrite::UpdateProfile { .. }
             | IdentityWrite::SetAccount { .. }
+            | IdentityWrite::SetEnterpriseAdministrator { .. }
             | IdentityWrite::ChangePassword { .. }
             | IdentityWrite::IssueInvitation(_)
             | IdentityWrite::AcceptInvitation { .. }

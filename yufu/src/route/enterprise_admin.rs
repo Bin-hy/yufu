@@ -34,6 +34,11 @@ pub fn get_routes() -> Router<AppState> {
         .route("/admin/password-resets/{id}/revoke", post(revoke_reset))
         .route("/admin/accounts/{id}/enabled", patch(set_enabled))
         .route("/admin/accounts/{id}/developer", patch(set_developer))
+        .route("/admin/administrators", get(list_administrators))
+        .route(
+            "/admin/administrators/{id}",
+            patch(set_enterprise_administrator),
+        )
 }
 
 #[derive(Deserialize)]
@@ -109,6 +114,79 @@ async fn set_developer(
                 &evidence,
                 user_id,
                 body.developer_enabled,
+                body.expected_revision,
+                context.id,
+                &context.budget,
+            )
+            .await?;
+        Ok::<_, IdentityError>((
+            browser::protected_headers(),
+            Json(serde_json::json!(result)),
+        ))
+    }
+    .await;
+    result.map_err(|reason| AppError::identity(reason, context.id))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdministratorListParams {
+    after: Option<i32>,
+    #[serde(default = "default_limit")]
+    limit: u32,
+    q: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdministratorBody {
+    present: bool,
+    expected_revision: u64,
+}
+async fn list_administrators(
+    State(state): State<AppState>,
+    Extension(context): Extension<IdentityRequest>,
+    headers: HeaderMap,
+    query: Result<Query<AdministratorListParams>, QueryRejection>,
+) -> Result<(HeaderMap, Json<serde_json::Value>), AppError> {
+    let result = async {
+        let Query(params) = query.map_err(|_| IdentityError::InvalidInput)?;
+        let secret = browser::read_sso_cookie(&state.config, &headers)?;
+        let page = accounts(&state)?
+            .list_administrators(
+                &secret,
+                params.after.unwrap_or(0),
+                params.limit,
+                params.q,
+                &context.budget,
+            )
+            .await?;
+        Ok::<_, IdentityError>((browser::protected_headers(), Json(serde_json::json!(page))))
+    }
+    .await;
+    result.map_err(|reason| AppError::identity(reason, context.id))
+}
+async fn set_enterprise_administrator(
+    State(state): State<AppState>,
+    Extension(context): Extension<IdentityRequest>,
+    headers: HeaderMap,
+    path: Result<Path<i32>, PathRejection>,
+    body: Result<Json<AdministratorBody>, JsonRejection>,
+) -> Result<(HeaderMap, Json<serde_json::Value>), AppError> {
+    let result = async {
+        let Path(user_id) = path.map_err(|_| IdentityError::InvalidInput)?;
+        let Json(body) = body.map_err(|_| IdentityError::InvalidInput)?;
+        let clock = state.security_clock()?;
+        let evidence = browser::verify_write(
+            &state.config,
+            clock.as_ref(),
+            &headers,
+            None,
+            &context.budget,
+        )?;
+        let result = accounts(&state)?
+            .set_administrator(
+                &evidence,
+                user_id,
+                body.present,
                 body.expected_revision,
                 context.id,
                 &context.budget,

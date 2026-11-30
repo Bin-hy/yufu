@@ -146,38 +146,14 @@ async function addGroupMember(request, groupId, userId, revision) {
   return (await json(response)).summary.revision
 }
 
-async function grantEnterpriseAdministrator(request, username, password, userId) {
-  const login = await request.post(cfg.opOrigin + '/api/v1/login', {
-    headers: {
-      origin: cfg.opOrigin,
-      'x-csrf-token': await csrf(request, '/api/v1/csrf'),
-    },
-    data: { username, password },
-  })
-  const session = await json(login)
-  const token = session.access_token
-  const listed = await request.get(
-    cfg.opOrigin + '/api/v1/authority?page_number=1&page_size=500',
-    { headers: { authorization: 'Bearer ' + token } },
+async function grantEnterpriseAdministrator(request, userId, revision) {
+  await json(
+    await write(request, 'PATCH', `/admin/administrators/${userId}`, {
+      present: true,
+      expected_revision: revision,
+    }),
   )
-  const authorities = (await json(listed)).data_list.filter(
-    (authority) =>
-      String(authority.name).startsWith('identity.uri:') &&
-      String(authority.authority_uri).startsWith('/admin/'),
-  )
-  assert.ok(authorities.length > 0)
-  for (const authority of authorities) {
-    const response = await request.post(cfg.opOrigin + '/api/v1/user_authority_override', {
-      headers: {
-        authorization: 'Bearer ' + token,
-        origin: cfg.opOrigin,
-        'x-csrf-token': session.csrf_token,
-      },
-      data: { user_id: userId, authority_id: authority.id, allow: true },
-    })
-    await json(response)
-  }
-  return authorities.length
+  return 1
 }
 
 async function expectStatus(request, path, expected) {
@@ -433,11 +409,12 @@ async function assertEnterpriseOnboarding(browser) {
 
     const second = onboarded.find((account) => account.username === secondAdmin.username)
     assert.ok(second)
+    const secondRow = directory.items.find((candidate) => candidate.username === secondAdmin.username)
+    assert.ok(secondRow)
     const grantedAuthorities = await grantEnterpriseAdministrator(
       adminPage.request,
-      cfg.username,
-      cfg.password,
       second.userId,
+      secondRow.revision,
     )
 
     for (const account of onboarded) {

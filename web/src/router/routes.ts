@@ -20,6 +20,7 @@ export const workspaceRoutes: RouteRecordRaw[] = [
     { path: '/developer/apps/:id', name: 'developer-app', component: () => import('@/pages/developer/views/app-detail.vue'), meta: meta('应用接入', { qualification: 'developer', tabIdentity: 'params', tabParamKeys: ['id'] }) },
     { path: '/admin', name: 'admin-overview', component: () => import('@/pages/admin/views/overview.vue'), meta: meta('管理总览', { qualification: 'administrator' }) },
     { path: '/admin/accounts', name: 'admin-accounts', component: () => import('@/pages/admin/views/accounts.vue'), meta: meta('企业账户', { qualification: 'administrator' }) },
+    { path: '/admin/administrators', name: 'admin-administrators', component: () => import('@/pages/admin/views/administrators.vue'), meta: meta('管理员', { qualification: 'super_administrator' }) },
     { path: '/admin/external-providers', name: 'admin-external-providers', component: () => import('@/pages/admin/views/external-providers.vue'), meta: meta('第三方登录', { qualification: 'administrator' }) },
     { path: '/admin/apps', name: 'admin-apps', component: () => import('@/pages/developer/views/apps.vue'), meta: meta('企业应用', { qualification: 'administrator' }) },
     { path: '/admin/apps/:id', name: 'admin-app', component: () => import('@/pages/developer/views/app-detail.vue'), meta: meta('企业应用配置', { qualification: 'administrator', tabIdentity: 'params', tabParamKeys: ['id'] }) },

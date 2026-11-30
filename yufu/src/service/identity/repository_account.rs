@@ -1,4 +1,4 @@
-use super::repository::pg::{get, one_row, signed};
+use super::repository::pg::{get, one_row, signed, unsigned};
 use super::repository::{
     AccountGovernanceSnapshot, IdentityLockKey, IdentityLockScope, IdentityWrite,
     IdentityWriteResult,
@@ -13,7 +13,7 @@ use sea_orm::{
 
 // Entry/owner qualification is an aggregate. Every mutation separately checks
 // its registered operation. The predicate deliberately honors per-user denies.
-pub(crate) const ENTERPRISE_ADMINISTRATOR: &str = "EXISTS (SELECT 1 FROM authority a WHERE a.method IN ('POST','PATCH','DELETE') AND (a.authority_uri LIKE '/admin/%' OR (a.method='POST' AND a.authority_uri='/user')) AND COALESCE((SELECT ua.allow FROM user_authority ua WHERE ua.user_id=u.id AND ua.authority_id=a.id),EXISTS (SELECT 1 FROM authority_role ar WHERE ar.role_id=u.role_id AND ar.authority_id=a.id) OR EXISTS (SELECT 1 FROM role r WHERE r.id=u.role_id AND r.name=$1)))";
+pub(crate) const ENTERPRISE_ADMINISTRATOR: &str = "EXISTS (SELECT 1 FROM role r WHERE r.id=u.role_id AND r.name=$1) OR EXISTS (SELECT 1 FROM identity_enterprise_administrator d WHERE d.user_id=u.id)";
 
 /// Initialization records identity namespaces, not authentication evidence.
 /// Its timestamp is provided by the host; no sessions or credentials are minted.
@@ -149,6 +149,27 @@ impl PgSecurityTransaction {
             live_rp_session_ids,
             locks: IdentityLockScope::new(keys)?,
         })
+    }
+    pub(crate) async fn identity_enterprise_administrators(
+        &self,
+        after: i32,
+        limit: u32,
+        search: Option<&str>,
+    ) -> Result<Vec<crate::domain::identity::account::EnterpriseAdministratorSummary>, IdentityError>
+    {
+        let pattern = search.map(str::to_owned);
+        let exact_id = search.and_then(|value| value.parse::<i32>().ok());
+        self.identity_rows(
+            "SELECT u.id,u.username,u.nickname,u.enabled,u.identity_revision,(EXISTS (SELECT 1 FROM role r WHERE r.id=u.role_id AND r.name=$5)) AS is_super FROM \"user\" u LEFT JOIN identity_enterprise_administrator d ON d.user_id=u.id WHERE u.id>$1 AND (EXISTS (SELECT 1 FROM role r WHERE r.id=u.role_id AND r.name=$5) OR d.user_id IS NOT NULL) AND ($3::text IS NULL OR u.id=$4 OR POSITION(lower($3) IN lower(u.username))>0 OR POSITION(lower($3) IN lower(COALESCE(u.nickname,'')))>0) ORDER BY u.id LIMIT $2",
+            vec![after.into(), i64::from(limit).into(), pattern.into(), exact_id.into(), crate::entity::role::RoleEnum::Superadmin.get_name().into()],
+        ).await?.into_iter().map(|row| Ok(crate::domain::identity::account::EnterpriseAdministratorSummary {
+            user_id: get(&row,"id")?,
+            username: get(&row,"username")?,
+            nickname: get::<Option<String>>(&row,"nickname")?.unwrap_or_default(),
+            enabled: get(&row,"enabled")?,
+            source: if get::<bool>(&row,"is_super")? { "super" } else { "delegated" }.to_owned(),
+            revision: unsigned(get(&row,"identity_revision")?)?,
+        })).collect()
     }
     pub(crate) async fn identity_invitation(
         &self,
@@ -403,6 +424,29 @@ impl PgSecurityTransaction {
                 one_row(self.identity_execute("UPDATE \"user\" SET enabled=$2,developer_enabled=$3,auth_epoch=auth_epoch + CASE WHEN enabled AND NOT $2 THEN 1 ELSE 0 END,identity_revision=identity_revision+1 WHERE id=$1 AND identity_revision=$4 AND auth_epoch=$5", vec![account.user_id.into(), account.enabled.into(), account.developer_enabled.into(), signed(expected_revision)?.into(), signed(account.auth_epoch)?.into()]).await?)?;
                 Ok(IdentityWriteResult::Account(
                     self.identity_account(account.user_id)
+                        .await?
+                        .ok_or(IdentityError::DependencyUnavailable)?,
+                ))
+            }
+            IdentityWrite::SetEnterpriseAdministrator {
+                user_id,
+                present,
+                expected_revision,
+                actor_id,
+            } => {
+                let rows = self.identity_execute("UPDATE \"user\" SET identity_revision=identity_revision+1 WHERE id=$1 AND identity_revision=$2", vec![user_id.into(), signed(expected_revision)?.into()]).await?;
+                one_row(rows)?;
+                if present {
+                    self.identity_execute("INSERT INTO identity_enterprise_administrator (user_id,granted_by,created_at) VALUES ($1,$2,$3) ON CONFLICT (user_id) DO NOTHING", vec![user_id.into(), actor_id.into(), at.into()]).await?;
+                } else {
+                    self.identity_execute(
+                        "DELETE FROM identity_enterprise_administrator WHERE user_id=$1",
+                        vec![user_id.into()],
+                    )
+                    .await?;
+                }
+                Ok(IdentityWriteResult::Account(
+                    self.identity_account(user_id)
                         .await?
                         .ok_or(IdentityError::DependencyUnavailable)?,
                 ))

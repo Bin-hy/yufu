@@ -67,6 +67,7 @@ const selected = ref(''),
 const env = computed(() =>
     data.value?.environments.find((value) => value.environment_id === selected.value),
 )
+const ownerUserId = computed(() => data.value?.owner_user_id ?? 0)
 const isOwner = computed(
     () => administrator.value || data.value?.owner_user_id === user.centerSession?.user_id,
 )
@@ -105,10 +106,10 @@ const loadCandidateOptions = async (
 ): Promise<PickerOption[]> => {
     if (administrator.value) {
         const page = await searchAccounts(query, signal)
-        return page.items.map(accountOption)
+        return page.items.filter((account) => account.user_id !== ownerUserId.value).map(accountOption)
     }
     const page = await searchCandidates(query, signal)
-    return page.items.map((person) => ({
+    return page.items.filter((person) => person.user_id !== ownerUserId.value).map((person) => ({
         value: person.user_id,
         label: person.nickname || person.username,
         secondary: `@${person.username} · #${person.user_id}`,
@@ -528,7 +529,16 @@ const envStatus = computed(() => {
                                             :disabled="pending"
                                             @update:model-value="(value) => { if (value === null) clearCandidate() }"
                                             @select="chooseCandidate"
-                                        />
+                                        >
+                                            <template #empty="{ query: keyword }">
+                                                <p v-if="keyword.trim()" class="entity-picker-state" role="status">
+                                                    没有匹配的账户。候选需由管理员授予“合作方候选可见性”后才会出现在这里。
+                                                </p>
+                                                <p v-else class="entity-picker-state" role="status">
+                                                    暂无可协作候选。对方需已启用并获得开发者资格，且管理员已在“企业管理 → 账户与邀请 → 合作方候选可见性”授权；授权后刷新本页再搜索。
+                                                </p>
+                                            </template>
+                                        </EntityPicker>
                                     </UiFormField>
                                     <UiButton variant="outline" :disabled="pending || !candidate" @click="update('/owner', 'PATCH', { user_id: Number(candidate), expected_revision: data.revision })">交接负责人</UiButton>
                                     <UiButton v-if="!administrator" variant="outline" :disabled="pending || !candidate" @click="update(`/members/${Number(candidate)}`, 'PATCH', { present: true, expected_revision: data.revision })">添加维护者</UiButton>

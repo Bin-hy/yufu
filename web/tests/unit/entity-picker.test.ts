@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { h, nextTick } from 'vue'
 import EntityPicker from '@/components/ui/entity-picker/entity-picker.vue'
 import type { PickerOption } from '@/components/ui/entity-picker/types'
 
@@ -77,5 +77,28 @@ describe('可搜索对象选择器', () => {
         await input.trigger('keydown', { key: 'ArrowDown' })
         await input.trigger('keydown', { key: 'Enter' })
         expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([25])
+    })
+
+    it('无结果时渲染 empty 插槽并传递当前查询词', async () => {
+        const load = vi.fn(async () => [])
+        const wrapper = mount(EntityPicker, {
+            attachTo: document.body,
+            props: { load, modelValue: null, placeholder: '搜索账户' },
+            slots: {
+                empty: ({ query }: { query: string }) =>
+                    h('p', { class: 'custom-empty' }, `无结果：${query}`),
+            },
+        })
+        wrappers.push(wrapper)
+        const input = wrapper.get('input')
+        await input.trigger('focus')
+        await vi.advanceTimersByTimeAsync(250)
+        await flushPromises()
+        expect(document.querySelector('.custom-empty')?.textContent).toBe('无结果：')
+        await input.setValue('张三')
+        await vi.advanceTimersByTimeAsync(250)
+        await flushPromises()
+        expect(load).toHaveBeenLastCalledWith('张三', expect.any(AbortSignal))
+        expect(document.querySelector('.custom-empty')?.textContent).toBe('无结果：张三')
     })
 })

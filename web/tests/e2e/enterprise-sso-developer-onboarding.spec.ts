@@ -353,14 +353,6 @@ test('a developer registers Web A and SPA B, collaborates, transfers ownership a
     const b = onboarded.find((account) => account.username === developerB.username)!
     const user = onboarded.find((account) => account.username === employee.username)!
 
-    await json(
-      await write(page.request, cfg, 'PATCH', '/admin/collaboration-candidates', {
-        requester_user_id: a.userId,
-        candidate_user_id: b.userId,
-        allowed: true,
-      }),
-    )
-
     await centerLogin(a.page, cfg, a.username, a.password)
     const origins = await allocateExampleOrigins()
     const webAudience = `urn:c69:web:${suffix}`
@@ -430,6 +422,22 @@ test('a developer registers Web A and SPA B, collaborates, transfers ownership a
     await a.page.goto(cfg.opOrigin + `/developer/apps/${webReceipt.appId}`)
     const candidate = a.page.locator('#detail-candidate')
     await expect(candidate).toBeVisible()
+    await candidate.click()
+    await expect(
+      a.page.getByText('企业管理 → 账户与邀请 → 合作方候选可见性'),
+    ).toBeVisible()
+    await candidate.fill(b.username)
+    await expect(a.page.getByText('没有匹配的账户')).toBeVisible()
+    await expect(a.page.getByText('合作方候选可见性')).toBeVisible()
+    await a.page.keyboard.press('Escape')
+    await json(
+      await write(page.request, cfg, 'PATCH', '/admin/collaboration-candidates', {
+        requester_user_id: a.userId,
+        candidate_user_id: b.userId,
+        allowed: true,
+      }),
+    )
+    await a.page.reload()
     await selectSearchOption(a.page, '#detail-candidate', String(b.userId), String(b.userId))
     await a.page.getByRole('button', { name: '添加维护者' }).click()
     await expect(a.page.getByText(`账户 ${b.userId} · 维护者`)).toBeVisible()

@@ -30,17 +30,12 @@ interface AccountRow {
   person_kind: string
   developer_enabled: boolean
   enabled: boolean
+  revision: number
 }
 
 interface GroupRow {
   group_id: string
   members: number[]
-}
-
-interface AuthorityRow {
-  id: number
-  name: string
-  authority_uri: string
 }
 
 async function json<T = Record<string, unknown>>(response: APIResponse, expected = 200): Promise<T> {
@@ -189,41 +184,16 @@ async function accounts(
 async function grantEnterpriseAdministrator(
   request: APIRequestContext,
   cfg: SsoConfig,
-  username: string,
-  password: string,
   userId: number,
+  revision: number,
 ): Promise<number> {
-  const login = await request.post(cfg.opOrigin + '/api/v1/login', {
-    headers: {
-      origin: cfg.opOrigin,
-      'x-csrf-token': await csrf(request, cfg, '/api/v1/csrf'),
-    },
-    data: { username, password },
-  })
-  const session = await json<{ access_token: string; csrf_token: string }>(login)
-  const token = session.access_token
-  const listed = await request.get(
-    cfg.opOrigin + '/api/v1/authority?page_number=1&page_size=500',
-    { headers: { authorization: 'Bearer ' + token } },
+  await json(
+    await write(request, cfg, 'PATCH', `/admin/administrators/${userId}`, {
+      present: true,
+      expected_revision: revision,
+    }),
   )
-  const authorities = (await json<{ data_list: AuthorityRow[] }>(listed)).data_list.filter(
-    (authority) =>
-      String(authority.name).startsWith('identity.uri:') &&
-      String(authority.authority_uri).startsWith('/admin/'),
-  )
-  expect(authorities.length).toBeGreaterThan(0)
-  for (const authority of authorities) {
-    const response = await request.post(cfg.opOrigin + '/api/v1/user_authority_override', {
-      headers: {
-        authorization: 'Bearer ' + token,
-        origin: cfg.opOrigin,
-        'x-csrf-token': session.csrf_token,
-      },
-      data: { user_id: userId, authority_id: authority.id, allow: true },
-    })
-    await json(response)
-  }
-  return authorities.length
+  return 1
 }
 
 async function navigationGroups(page: Page): Promise<string[]> {
@@ -337,12 +307,12 @@ test('a real administrator establishes the enterprise directory and its access b
     expect(employeeGroup!.members).not.toContain(partner.userId)
 
     const second = onboarded.find((account) => account.username === secondAdmin.username)!
+    const secondRow = directory.find((candidate) => candidate.username === secondAdmin.username)!
     const grantedAuthorities = await grantEnterpriseAdministrator(
       adminRequest,
       cfg,
-      cfg.username,
-      cfg.password,
       second.userId,
+      secondRow.revision,
     )
 
     for (const account of onboarded) {

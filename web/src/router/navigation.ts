@@ -1,7 +1,7 @@
 import { LayoutDashboard, Users, AppWindow, KeyRound, ScrollText, UserRound, Network, ShieldCheck } from '@lucide/vue'
 import type { Component } from 'vue'
 import type { CenterSession } from '@/pages/account/api/type'
-export interface NavigationItem { name: string; title: string; icon: Component; children?: string[] }
+export interface NavigationItem { name: string; title: string; icon: Component; children?: string[]; qualification?: 'super_administrator' }
 export interface NavigationGroup { title: string; qualification?: 'developer' | 'administrator' | 'super_administrator'; items: NavigationItem[] }
 export const navigationGroups: NavigationGroup[] = [
     { title: '账户中心', items: [
@@ -20,6 +20,7 @@ export const navigationGroups: NavigationGroup[] = [
     { title: '企业管理', qualification: 'administrator', items: [
         { name: 'admin-overview', title: '管理总览', icon: LayoutDashboard },
         { name: 'admin-accounts', title: '账户与邀请', icon: Users },
+        { name: 'admin-administrators', title: '管理员', icon: ShieldCheck, qualification: 'super_administrator' },
         { name: 'admin-external-providers', title: '第三方登录', icon: KeyRound },
         { name: 'admin-access-apps', title: '访问授权', icon: Network, children: ['admin-access-groups', 'admin-access-accounts'] },
         { name: 'admin-apps', title: '应用与审批', icon: AppWindow },
@@ -30,8 +31,16 @@ export const navigationGroups: NavigationGroup[] = [
 ]
 export function navigationFor(identity: Pick<CenterSession, 'developer_enabled' | 'administrator' | 'super_administrator'> | null) {
     if (!identity) return []
-    return navigationGroups.filter(group => group.qualification === 'super_administrator' ? identity.super_administrator === true : group.qualification === 'developer' ? identity.developer_enabled
-        : group.qualification === 'administrator' ? identity.administrator : true)
+    return navigationGroups
+        .filter(group => qualified(group.qualification, identity))
+        .map(group => ({ ...group, items: group.items.filter(item => qualified(item.qualification, identity)) }))
+        .filter(group => group.items.length > 0)
+}
+function qualified(qualification: 'developer' | 'administrator' | 'super_administrator' | undefined, identity: Pick<CenterSession, 'developer_enabled' | 'administrator' | 'super_administrator'>) {
+    if (qualification === 'super_administrator') return identity.super_administrator === true
+    if (qualification === 'developer') return identity.developer_enabled
+    if (qualification === 'administrator') return identity.administrator
+    return true
 }
 export const assignmentLinks: NavigationItem[] = []
 export function activeNavigation(name: unknown) {

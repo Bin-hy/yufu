@@ -13,6 +13,7 @@ mod identity_account;
 mod identity_account_overview;
 mod identity_actions;
 mod identity_admin_application;
+mod identity_administrator;
 mod identity_adoption;
 mod identity_application;
 mod identity_assignment;

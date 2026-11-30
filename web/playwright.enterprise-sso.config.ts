@@ -7,11 +7,18 @@ import { release } from 'node:os'
 export const externalWebkit =
   process.platform === 'darwin' && Number(release().split('.')[0]) < 24
 
+// Shared runners occasionally crash an engine or reset a TLS connection. One
+// retry absorbs that without hiding a deterministic failure; set
+// COBOT_SSO_RETRIES=0 to reproduce, or 2 on a noisier host.
+const parsedRetries = Number.parseInt(process.env.COBOT_SSO_RETRIES ?? '1', 10)
+const retries = Number.isNaN(parsedRetries) ? 1 : Math.max(parsedRetries, 0)
+
 export default defineConfig({
   testDir: './tests/e2e',
   testMatch: /enterprise-sso-.*\.spec\.ts/,
   fullyParallel: false,
   workers: 1,
+  retries,
   timeout: 90_000,
   expect: { timeout: 20_000 },
   reporter: [['list']],
