@@ -709,6 +709,16 @@ impl AppState {
             .unwrap_or(self.config.auth.refresh_exp_seconds)
     }
 
+    /// Sliding idle lifetime for downstream OIDC refresh tokens.
+    pub fn oidc_refresh_token_idle_ttl(&self) -> i64 {
+        self.config.oidc_refresh_token_idle_seconds()
+    }
+
+    /// Absolute lifetime for downstream OIDC refresh token families.
+    pub fn oidc_refresh_token_max_ttl(&self) -> i64 {
+        self.config.oidc_refresh_token_max_seconds()
+    }
+
     /// Issuer URL used in access/id token `iss` claim.
     /// Priority: cfg.oidc.issuer > cfg.http.public > derived from listen address.
     pub fn issuer(&self) -> String {

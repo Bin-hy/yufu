@@ -25,9 +25,18 @@ impl AdmissionSources {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootFreshness {
+    /// Browser authorization requires the SSO session to be unexpired.
+    Live,
+    /// Downstream token validation only requires the SSO session to be unrevoked.
+    TokenFamily,
+}
+
 pub struct AdmissionInput<'a> {
     pub account: &'a AccountSnapshot,
     pub root: &'a BrowserSessionSnapshot,
+    pub root_freshness: RootFreshness,
     pub now_millis: u64,
     pub environment_id: Uuid,
     pub environment_kind: AppEnvironmentKind,
@@ -116,7 +125,12 @@ impl AccessGeneration {
 
 pub fn evaluate_admission(input: &AdmissionInput<'_>) -> Result<ManagedAdmission, IdentityError> {
     ensure_enabled(input.account)?;
-    input.root.validate(input.account, input.now_millis)?;
+    match input.root_freshness {
+        RootFreshness::Live => input.root.validate(input.account, input.now_millis)?,
+        RootFreshness::TokenFamily => input
+            .root
+            .validate_for_token_family(input.account, input.now_millis)?,
+    }
     let config_version_id = input.active_version_id.ok_or(IdentityError::AccessDenied)?;
     if !input.application_active
         || !input.owner_qualified
@@ -178,6 +192,7 @@ mod tests {
         AdmissionInput {
             account,
             root,
+            root_freshness: RootFreshness::Live,
             now_millis: 110_000,
             environment_id: Uuid::new_v4(),
             environment_kind: AppEnvironmentKind::Production,
@@ -250,6 +265,34 @@ mod tests {
             }
             .transition(false),
             Err(IdentityError::CapacityExceeded)
+        );
+    }
+
+    #[test]
+    fn test_token_family_admission_allows_expired_sso_root() {
+        let a = account();
+        let root = root();
+        let scopes = IdentityScopeSet::parse("openid").unwrap();
+        let mut live = input(&a, &root, &scopes);
+        live.now_millis = root.expires_at;
+        assert_eq!(
+            evaluate_admission(&live),
+            Err(IdentityError::Unauthenticated)
+        );
+
+        let mut token = input(&a, &root, &scopes);
+        token.now_millis = root.expires_at + 50_000;
+        token.root_freshness = RootFreshness::TokenFamily;
+        assert!(evaluate_admission(&token).is_ok());
+
+        let mut revoked = root.clone();
+        revoked.revoked_at = Some(150_000);
+        let mut token = input(&a, &revoked, &scopes);
+        token.now_millis = 200_000;
+        token.root_freshness = RootFreshness::TokenFamily;
+        assert_eq!(
+            evaluate_admission(&token),
+            Err(IdentityError::Unauthenticated)
         );
     }
 

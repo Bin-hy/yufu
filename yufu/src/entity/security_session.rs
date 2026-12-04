@@ -19,5 +19,6 @@ pub struct Model {
     pub lifecycle_epoch: Option<i64>,
     pub access_generation: Option<i64>,
     pub identity_scopes: Option<String>,
+    pub token_expires_at: Option<i64>,
 }
 impl ActiveModelBehavior for ActiveModel {}

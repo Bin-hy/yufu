@@ -160,6 +160,7 @@ impl UserService {
                 .map_err(|_| SecurityError::DependencyUnavailable)?,
             refresh_ttl_seconds: u64::try_from(state.config.auth.refresh_exp_seconds)
                 .map_err(|_| SecurityError::DependencyUnavailable)?,
+            refresh_max_lifetime_seconds: None,
         };
         let repository = Arc::new(PgSecurityRepository::new(
             state.database.connection.clone(),

@@ -115,7 +115,7 @@ pub(super) struct RegisteredState {
 }
 #[derive(Clone)]
 pub(super) struct IdentitySessionState {
-    pub root_expires_at: u64,
+    pub token_expires_at: u64,
     pub managed: Option<crate::domain::identity::session::IdentityTokenContext>,
 }
 /// Trusted storage facts only, not an authentication or policy decision.
@@ -312,6 +312,7 @@ pub struct SessionRegistration {
     pub(super) refresh_jti: String,
     pub(super) refresh_digest: [u8; 32],
     pub(super) refresh_expires_at: u64,
+    pub(super) token_expires_at: Option<u64>,
     pub(super) minted_by: Option<CredentialRef>,
     pub(super) new_roots: bool,
 }
@@ -908,6 +909,10 @@ impl SecurityTransaction for PgSecurityTransaction {
                 .ok_or(SecurityError::InvalidCredential)?,
         )?;
         let issued_at = millis(c.iat)?;
+        let token_expires_at = r
+            .token_expires_at
+            .map(|value| i64::try_from(value).map_err(|_| SecurityError::InvalidCredential))
+            .transpose()?;
         if r.new_roots {
             self.run(
                 grant::ActiveModel {
@@ -931,6 +936,7 @@ impl SecurityTransaction for PgSecurityTransaction {
                     subject: Set(c.sub.clone()),
                     created_at: Set(issued_at),
                     revoked_at: Set(None),
+                    token_expires_at: Set(token_expires_at),
                     ..Default::default()
                 }
                 .insert(&self.transaction),

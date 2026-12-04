@@ -64,10 +64,13 @@ SSO 从密码认证时计算固定期限，浏览页面不会自动续期。配�
 | `issuer` | 由 `http.public` 或 `http.listen` 推导 | 公开 issuer，生产必须为 HTTPS |
 | `rsa_private_key_path` | `conf/oidc_rsa_private.local.pem` | RS256 签名私钥路径 |
 | `access_token_expire_seconds` | 跟随 `auth.exp_seconds` | 旧版 OIDC access token 有效期 |
-| `refresh_token_expire_seconds` | 跟随 `auth.refresh_exp_seconds` | refresh token 有效期 |
+| `refresh_token_expire_seconds` | 跟随 `auth.refresh_exp_seconds` | 下游 refresh token 的空闲寿命；每次刷新滑动到该窗口 |
+| `refresh_token_max_lifetime_seconds` | `7776000` | 下游 refresh token 族的绝对寿命（90 天），从首次授权起算，刷新不会延长 |
 | `email_domain` | `yufu.local` | 用户无邮箱时 UserInfo 使用的域名 |
 | `signing_algorithm` | `RS256` | `RS256` 或测试用 `HS256` |
 | `mcp_token_max_ttl_days` | `90` | MCP 长期令牌最大有效天数 |
+
+下游 OIDC 令牌与浏览器 SSO 会话分离：`[identity].sso_session_ttl_seconds`（12 小时）只控制控制台登录；下游 refresh token 在 7 天空闲窗口内滑动、绝对上限 90 天。中心 SSO 会话自然到期不会使下游令牌失效；但登出、禁用用户、修改密码、撤销应用/同意或 RP 会话仍会立即吊销它们。变更前签发的令牌按原到期时间失效，重新登录后使用新规则。
 
 ### `[[oidc.bootstrap_clients]]`
 

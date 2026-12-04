@@ -375,7 +375,7 @@ pub(crate) async fn handle_authorization_code(
         budget,
     )
     .await?;
-    Ok(Json(session_token_response(state, set)))
+    Ok(Json(session_token_response(set)))
 }
 
 pub(crate) async fn handle_refresh_token(
@@ -409,11 +409,10 @@ pub(crate) async fn handle_refresh_token(
         budget,
     )
     .await?;
-    Ok(Json(session_token_response(state, set)))
+    Ok(Json(session_token_response(set)))
 }
 
 fn session_token_response(
-    state: &AppState,
     set: crate::service::security::lifecycle::SessionTokenSet,
 ) -> TokenResponse {
     TokenResponse {
@@ -421,7 +420,7 @@ fn session_token_response(
         id_token: set.id_token.map(|token| token.expose_secret().into()),
         refresh_token: Some(set.refresh_token.expose_secret().into()),
         token_type: "Bearer".into(),
-        expires_in: state.oidc_access_token_exp(),
+        expires_in: i64::try_from(set.claims.exp.saturating_sub(set.claims.iat)).unwrap_or(0),
     }
 }
 

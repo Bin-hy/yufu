@@ -1,7 +1,9 @@
 use super::*;
 use crate::domain::identity::{
     account::{owner_is_qualified, stable_principal},
-    admission::{AccessGeneration, AdmissionInput, AdmissionSources, evaluate_admission},
+    admission::{
+        AccessGeneration, AdmissionInput, AdmissionSources, RootFreshness, evaluate_admission,
+    },
     application::AppEnvironmentKind,
 };
 use crate::entity::{
@@ -450,7 +452,7 @@ impl IdentityTransaction for PgSecurityTransaction {
         &mut self,
         query: &AdmissionQuery,
     ) -> Result<ManagedAdmission, IdentityError> {
-        self.current_identity_admission_with_initial(query, true)
+        self.current_identity_admission_with_initial(query, true, RootFreshness::Live)
             .await
     }
     async fn approval_snapshot(
@@ -1005,13 +1007,21 @@ impl PgSecurityTransaction {
         &self,
         query: &AdmissionQuery,
     ) -> Result<ManagedAdmission, IdentityError> {
-        self.current_identity_admission_with_initial(query, false)
+        self.current_identity_admission_with_initial(query, false, RootFreshness::Live)
+            .await
+    }
+    pub(crate) async fn current_identity_admission_for_token(
+        &self,
+        query: &AdmissionQuery,
+    ) -> Result<ManagedAdmission, IdentityError> {
+        self.current_identity_admission_with_initial(query, false, RootFreshness::TokenFamily)
             .await
     }
     async fn current_identity_admission_with_initial(
         &self,
         query: &AdmissionQuery,
         allow_initial: bool,
+        root_freshness: RootFreshness,
     ) -> Result<ManagedAdmission, IdentityError> {
         let root = self
             .run(
@@ -1103,6 +1113,7 @@ impl PgSecurityTransaction {
         evaluate_admission(&AdmissionInput {
             account: &account,
             root: &root,
+            root_freshness,
             now_millis: now(self.clock.as_ref())?,
             environment_id: environment.id,
             environment_kind: kind,

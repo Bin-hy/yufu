@@ -7,9 +7,11 @@ use auth::security::{credential::CredentialRef, identity::SecretToken};
 use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 use yufu::{
-    domain::identity::{account::SecretDigest, error::IdentityError},
+    domain::identity::{
+        account::SecretDigest, error::IdentityError, session::IdentityRevocationScope,
+    },
     service::{
-        identity::repository::IdentityRepository,
+        identity::repository::{IdentityRepository, IdentityWrite},
         security::lifecycle::{RefreshRequest, SessionTokenSet},
     },
 };
@@ -46,7 +48,10 @@ fn refresh<'a>(
 }
 #[tokio::test]
 async fn identity_protocol_refresh_rotates_pair_without_extending_roots_or_auth_time() {
-    let f = IdentityFixture::start().await;
+    let f = IdentityFixture::start_configured(|config| {
+        config.oidc.refresh_token_expire_seconds = Some(7 * 24 * 60 * 60);
+    })
+    .await;
     let a = app(&f, "rotate", true).await;
     let (root, root_secret) = center_secret(&f, a.owner).await;
     let one = issued(&f, "rotate-dev", &root_secret, "openid profile").await;
@@ -101,24 +106,13 @@ async fn identity_protocol_refresh_rotates_pair_without_extending_roots_or_auth_
         .unwrap();
     tx.rollback().await.unwrap();
     assert_eq!(root, after);
-    assert_eq!(scalar(&f,&format!("SELECT COUNT(*)::bigint AS value FROM security_credential WHERE family_id='{}' AND credential_kind='refresh' AND expires_at={}",one.claims.family_id.as_ref().unwrap(),root.expires_at/1000*1000)).await,2);
+    assert_eq!(scalar(&f,&format!("SELECT COUNT(*)::bigint AS value FROM security_credential WHERE family_id='{}' AND credential_kind='refresh' AND expires_at>{}",one.claims.family_id.as_ref().unwrap(),root.expires_at)).await,2);
     assert_eq!(scalar(&f,&format!("SELECT COUNT(*)::bigint AS value FROM security_credential WHERE jti='{}' AND revoked_at IS NOT NULL",one.claims.jti)).await,1);
     assert_eq!(
         scalar(&f, "SELECT COUNT(*)::bigint AS value FROM security_session").await,
         1
     );
     assert_eq!(scalar(&f,"SELECT COUNT(*)::bigint AS value FROM security_credential WHERE credential_kind='refresh' AND consumed_at IS NOT NULL AND replacement_jti IS NOT NULL").await,1);
-    f.clock.advance(43_189_000);
-    assert!(
-        svc.refresh(
-            refresh(&two, "rotate-dev", &secret),
-            None,
-            Uuid::new_v4(),
-            &budget(&f)
-        )
-        .await
-        .is_err()
-    );
     f.close().await;
 }
 
@@ -413,6 +407,7 @@ async fn identity_protocol_refresh_http_returns_standard_errors_and_no_cookies()
     assert_eq!(response.headers()["cache-control"], "no-store");
     let body: serde_json::Value = response.json().await.unwrap();
     assert_eq!(body["scope"], "openid profile");
+    assert_eq!(body["expires_in"], 300);
     let id = verified(&f, body["id_token"].as_str().unwrap(), "rotate-http-dev");
     assert!(id.get("nonce").is_none());
     let response = f
@@ -445,6 +440,161 @@ async fn identity_protocol_refresh_http_returns_standard_errors_and_no_cookies()
     assert_eq!(
         response.json::<serde_json::Value>().await.unwrap()["error"],
         "invalid_scope"
+    );
+    f.close().await;
+}
+
+#[tokio::test]
+async fn identity_refresh_survives_browser_sso_expiry() {
+    let f = IdentityFixture::start_configured(|config| {
+        config.oidc.refresh_token_expire_seconds = Some(7 * 24 * 60 * 60);
+    })
+    .await;
+    let a = app(&f, "sso-expiry", true).await;
+    let (_, root_secret) = center_secret(&f, a.owner).await;
+    let one = issued(&f, "sso-expiry-dev", &root_secret, "openid").await;
+    let svc = protocol(&f, f.signer.clone());
+    let secret = SecretToken::new("fixture-client-secret".into()).unwrap();
+    f.clock.advance(13 * 60 * 60 * 1000);
+    let two = svc
+        .refresh(
+            refresh(&one, "sso-expiry-dev", &secret),
+            None,
+            Uuid::new_v4(),
+            &budget(&f),
+        )
+        .await
+        .unwrap();
+    let info = svc
+        .userinfo(&two.tokens.access_token, f.signer.as_ref(), &budget(&f))
+        .await
+        .unwrap();
+    assert_eq!(info.sub, a.owner.to_string());
+    f.close().await;
+}
+
+#[tokio::test]
+async fn identity_refresh_rejects_idle_expiry() {
+    let f = IdentityFixture::start_configured(|config| {
+        config.oidc.refresh_token_expire_seconds = Some(7 * 24 * 60 * 60);
+    })
+    .await;
+    let a = app(&f, "idle-expiry", true).await;
+    let (_, root_secret) = center_secret(&f, a.owner).await;
+    let one = issued(&f, "idle-expiry-dev", &root_secret, "openid").await;
+    let svc = protocol(&f, f.signer.clone());
+    let secret = SecretToken::new("fixture-client-secret".into()).unwrap();
+    f.clock.advance(7 * 24 * 60 * 60 * 1000 + 1_000);
+    assert!(
+        svc.refresh(
+            refresh(&one, "idle-expiry-dev", &secret),
+            None,
+            Uuid::new_v4(),
+            &budget(&f),
+        )
+        .await
+        .is_err()
+    );
+    f.close().await;
+}
+
+#[tokio::test]
+async fn identity_refresh_rejects_absolute_lifetime() {
+    let f = IdentityFixture::start_configured(|config| {
+        config.oidc.refresh_token_expire_seconds = Some(10);
+        config.oidc.refresh_token_max_lifetime_seconds = Some(20);
+        config.oidc.access_token_expire_seconds = Some(5);
+        config.identity.access_token_ttl_seconds = 5;
+    })
+    .await;
+    let a = app(&f, "absolute", true).await;
+    let (_, root_secret) = center_secret(&f, a.owner).await;
+    let mut one = issued(&f, "absolute-dev", &root_secret, "openid").await;
+    let svc = protocol(&f, f.signer.clone());
+    let secret = SecretToken::new("fixture-client-secret".into()).unwrap();
+    for _ in 0..2 {
+        f.clock.advance(8_000);
+        one = svc
+            .refresh(
+                refresh(&one, "absolute-dev", &secret),
+                None,
+                Uuid::new_v4(),
+                &budget(&f),
+            )
+            .await
+            .unwrap()
+            .tokens;
+    }
+    f.clock.advance(5_000);
+    assert!(
+        svc.refresh(
+            refresh(&one, "absolute-dev", &secret),
+            None,
+            Uuid::new_v4(),
+            &budget(&f),
+        )
+        .await
+        .is_err()
+    );
+    f.close().await;
+}
+
+#[tokio::test]
+async fn identity_refresh_rejects_center_revocation_after_sso_expiry() {
+    let f = IdentityFixture::start_configured(|config| {
+        config.oidc.refresh_token_expire_seconds = Some(7 * 24 * 60 * 60);
+    })
+    .await;
+    let a = app(&f, "revoked-after-root", true).await;
+    let (_, root_secret) = center_secret(&f, a.owner).await;
+    let one = issued(&f, "revoked-after-root-dev", &root_secret, "openid").await;
+    let svc = protocol(&f, f.signer.clone());
+    let secret = SecretToken::new("fixture-client-secret".into()).unwrap();
+    f.clock.advance(13 * 60 * 60 * 1000);
+    let mut tx = repository(&f).begin(&budget(&f)).await.unwrap();
+    tx.apply(IdentityWrite::Revoke(IdentityRevocationScope::UserAll {
+        user_id: a.owner,
+    }))
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert!(
+        svc.refresh(
+            refresh(&one, "revoked-after-root-dev", &secret),
+            None,
+            Uuid::new_v4(),
+            &budget(&f),
+        )
+        .await
+        .is_err()
+    );
+    f.close().await;
+}
+
+#[tokio::test]
+async fn identity_refresh_legacy_session_keeps_old_bound() {
+    let f = IdentityFixture::start_configured(|config| {
+        config.oidc.refresh_token_expire_seconds = Some(7 * 24 * 60 * 60);
+    })
+    .await;
+    let a = app(&f, "legacy-bound", true).await;
+    let (_, root_secret) = center_secret(&f, a.owner).await;
+    let one = issued(&f, "legacy-bound-dev", &root_secret, "openid").await;
+    let svc = protocol(&f, f.signer.clone());
+    let secret = SecretToken::new("fixture-client-secret".into()).unwrap();
+    f.db.execute_unprepared("UPDATE security_session SET token_expires_at=NULL")
+        .await
+        .unwrap();
+    f.clock.advance(13 * 60 * 60 * 1000);
+    assert!(
+        svc.refresh(
+            refresh(&one, "legacy-bound-dev", &secret),
+            None,
+            Uuid::new_v4(),
+            &budget(&f),
+        )
+        .await
+        .is_err()
     );
     f.close().await;
 }

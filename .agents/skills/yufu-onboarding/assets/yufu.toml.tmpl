@@ -19,6 +19,10 @@ password = "{{ADMIN_PASSWORD}}"
 issuer = "{{ISSUER}}"
 rsa_private_key_path = "{{WORKDIR}}/oidc_rsa_private.pem"
 signing_algorithm = "RS256"
+# Downstream refresh tokens slide by this idle window on each refresh.
+# refresh_token_expire_seconds = 604800
+# Absolute lifetime of a downstream refresh token family (90 days by default).
+# refresh_token_max_lifetime_seconds = 7776000
 
 [database]
 url = "{{DATABASE_URL}}"

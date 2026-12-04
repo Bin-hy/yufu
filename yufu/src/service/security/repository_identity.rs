@@ -162,13 +162,18 @@ impl PgSecurityTransaction {
             .identity_account(root.user_id)
             .await?
             .ok_or(SecurityError::CredentialRevoked)?;
-        root.validate(&account, now(self.clock.as_ref())?)
+        root.validate_for_token_family(&account, now(self.clock.as_ref())?)
             .map_err(|e| match e {
                 crate::domain::identity::error::IdentityError::DependencyUnavailable => {
                     SecurityError::DependencyUnavailable
                 }
                 _ => SecurityError::CredentialRevoked,
             })?;
+        let token_expires_at = session
+            .token_expires_at
+            .map(|value| u64::try_from(value).map_err(|_| SecurityError::InvalidCredential))
+            .transpose()?
+            .unwrap_or(root.expires_at);
         if root.principal.issuer() != session.issuer
             || root.principal.subject() != session.subject
             || session.auth_epoch
@@ -187,7 +192,7 @@ impl PgSecurityTransaction {
                     .ok_or(SecurityError::InvalidCredential)?,
             )?;
             let admission = self
-                .current_identity_admission(&AdmissionQuery {
+                .current_identity_admission_for_token(&AdmissionQuery {
                     sso_session_id: root_id,
                     environment_id,
                     requested_scopes: scopes,
@@ -238,7 +243,7 @@ impl PgSecurityTransaction {
                 client_id: client.client_id,
                 protocol_sid: rp.protocol_sid,
                 nonce: rp.nonce,
-                root_expires_at: root.expires_at,
+                token_expires_at,
             })
         } else {
             if session.oidc_rp_session_id.is_some()
@@ -250,7 +255,7 @@ impl PgSecurityTransaction {
             None
         };
         Ok(Some(IdentitySessionState {
-            root_expires_at: root.expires_at,
+            token_expires_at,
             managed,
         }))
     }

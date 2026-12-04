@@ -61,7 +61,7 @@ pub struct Http {
     pub api_prefix: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Auth {
     /// Explicit local HTTP development mode; listener and issuer must be loopback.
     #[serde(default)]
@@ -84,6 +84,22 @@ pub struct Auth {
     /// Production requires an existing persistent key. Explicit loopback development may generate one.
     #[serde(default = "default_rsa_private_key_path")]
     pub rsa_private_key_path: String,
+}
+
+impl Default for Auth {
+    fn default() -> Self {
+        Self {
+            allow_insecure_loopback_cookies: false,
+            secret: default_auth_secret(),
+            tokens: Vec::new(),
+            accounts: Vec::new(),
+            exp_seconds: default_auth_expire_seconds(),
+            refresh_exp_seconds: default_refresh_expire_seconds(),
+            origins: default_origins(),
+            super_admin: default_super_admin(),
+            rsa_private_key_path: default_rsa_private_key_path(),
+        }
+    }
 }
 
 impl Config {
@@ -260,9 +276,16 @@ pub struct Oidc {
     #[serde(default)]
     pub access_token_expire_seconds: Option<i64>,
 
-    /// Refresh token lifetime in seconds (default: uses auth.refresh_exp_seconds for backward compat).
+    /// Refresh token idle lifetime in seconds (default: uses auth.refresh_exp_seconds for backward compat).
+    /// Downstream OIDC refresh tokens slide forward by this window on every successful refresh.
     #[serde(default)]
     pub refresh_token_expire_seconds: Option<i64>,
+
+    /// Absolute lifetime of a downstream OIDC refresh token family, counted from
+    /// the initial authorization. Refreshing never extends past this bound.
+    /// Default: 90 days.
+    #[serde(default)]
+    pub refresh_token_max_lifetime_seconds: Option<i64>,
 
     /// Default email domain used when a user has no email set.
     /// UserInfo will return "{username}@{email_domain}".
@@ -333,6 +356,7 @@ impl Default for Oidc {
             rsa_private_key_path: default_rsa_private_key_path(),
             access_token_expire_seconds: None,
             refresh_token_expire_seconds: None,
+            refresh_token_max_lifetime_seconds: None,
             email_domain: default_oidc_email_domain(),
             signing_algorithm: default_signing_algorithm(),
             bootstrap_clients: Vec::new(),
@@ -343,6 +367,24 @@ impl Default for Oidc {
 
 fn default_oidc_email_domain() -> String {
     "yufu.local".to_string()
+}
+
+pub(crate) const DEFAULT_OIDC_REFRESH_MAX_LIFETIME_SECONDS: i64 = 90 * 86_400;
+
+impl Config {
+    /// Sliding idle lifetime for downstream OIDC refresh tokens.
+    pub fn oidc_refresh_token_idle_seconds(&self) -> i64 {
+        self.oidc
+            .refresh_token_expire_seconds
+            .unwrap_or(self.auth.refresh_exp_seconds)
+    }
+
+    /// Absolute lifetime for downstream OIDC refresh token families.
+    pub fn oidc_refresh_token_max_seconds(&self) -> i64 {
+        self.oidc
+            .refresh_token_max_lifetime_seconds
+            .unwrap_or(DEFAULT_OIDC_REFRESH_MAX_LIFETIME_SECONDS)
+    }
 }
 
 #[cfg(test)]

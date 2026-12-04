@@ -194,6 +194,25 @@ impl Config {
             (60..=1_800).contains(&external.flow_ttl_seconds),
             "invalid external flow lifetime"
         );
+        let refresh_idle = self.oidc_refresh_token_idle_seconds();
+        let refresh_max = self.oidc_refresh_token_max_seconds();
+        let oidc_access = self
+            .oidc
+            .access_token_expire_seconds
+            .unwrap_or(self.auth.exp_seconds);
+        anyhow::ensure!(refresh_idle > 0, "invalid OIDC refresh idle lifetime");
+        anyhow::ensure!(
+            (refresh_idle..=365 * 86_400).contains(&refresh_max),
+            "invalid OIDC refresh absolute lifetime"
+        );
+        anyhow::ensure!(
+            oidc_access > 0 && oidc_access <= refresh_max,
+            "invalid OIDC access lifetime"
+        );
+        anyhow::ensure!(
+            i64::try_from(policy.access_token_ttl_seconds).is_ok_and(|ttl| ttl <= refresh_max),
+            "invalid identity access lifetime"
+        );
         anyhow::ensure!(
             (1_000..=15_000).contains(&external.http_timeout_millis),
             "invalid external HTTP timeout"
@@ -378,6 +397,26 @@ mod tests {
         for change in changes {
             let mut config = config.clone();
             change(&mut config.identity);
+            assert!(config.validate_identity_policy().is_err());
+        }
+    }
+
+    #[test]
+    fn oidc_downstream_token_lifetimes_are_bounded() {
+        let config = production();
+        assert_eq!(config.oidc_refresh_token_idle_seconds(), 604_800);
+        assert_eq!(config.oidc_refresh_token_max_seconds(), 90 * 86_400);
+
+        let changes: Vec<fn(&mut Config)> = vec![
+            |c| c.oidc.refresh_token_expire_seconds = Some(0),
+            |c| c.oidc.refresh_token_max_lifetime_seconds = Some(1),
+            |c| c.oidc.refresh_token_max_lifetime_seconds = Some(366 * 86_400),
+            |c| c.oidc.access_token_expire_seconds = Some(7_776_001),
+            |c| c.identity.access_token_ttl_seconds = 604_801,
+        ];
+        for change in changes {
+            let mut config = config.clone();
+            change(&mut config);
             assert!(config.validate_identity_policy().is_err());
         }
     }

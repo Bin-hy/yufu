@@ -43,7 +43,11 @@ rsa_private_key_path = "conf/oidc_rsa_private.local.pem"
 
 # Token lifetimes (optional, defaults to auth.exp_seconds / auth.refresh_exp_seconds)
 access_token_expire_seconds = 3600
+# Downstream refresh tokens slide forward by this idle window on every refresh.
 refresh_token_expire_seconds = 604800
+# Absolute lifetime of a downstream refresh token family, counted from the initial
+# authorization. Refreshing never extends past this bound. Default: 90 days.
+refresh_token_max_lifetime_seconds = 7776000
 
 # Default email domain for users without an email address.
 # UserInfo endpoint returns "{username}@{email_domain}".

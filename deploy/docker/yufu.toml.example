@@ -30,6 +30,13 @@ issuer = "https://CHANGE_ME.example.com"
 rsa_private_key_path = "/var/lib/yufu/oidc_rsa_private.pem"
 signing_algorithm = "RS256"
 
+# Downstream OIDC refresh-token lifetimes. The idle window slides on each
+# successful refresh; the absolute limit is counted from the initial
+# authorization and is never extended. These are independent of the 12-hour
+# browser SSO session.
+# refresh_token_expire_seconds = 604800
+# refresh_token_max_lifetime_seconds = 7776000
+
 # [database].url is intentionally absent: DATABASE_URL from the environment is
 # used so the database password is not stored in this file.
 # Tuning knobs if needed:

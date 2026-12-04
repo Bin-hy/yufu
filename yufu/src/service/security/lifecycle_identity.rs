@@ -163,7 +163,7 @@ impl CredentialLifecycle {
                 .current
                 .identity
                 .as_ref()
-                .map(|s| s.root_expires_at),
+                .map(|s| s.token_expires_at),
             None,
         )?;
         Ok(IdentityAccess {
@@ -224,7 +224,7 @@ impl CredentialLifecycle {
         txn: &mut dyn SecurityTransaction,
         refresh: &ManagedRefresh,
         profile: &auth::claims::IdentityProfile,
-        access_ttl_seconds: u64,
+        config: &SessionTokenConfig,
         signer: &dyn SessionTokenSigner,
         budget: &SecurityBudget,
     ) -> Result<SessionTokenSet, SecurityError> {
@@ -235,6 +235,18 @@ impl CredentialLifecycle {
         let mut access_state = snapshot.current.clone();
         access_state.credential.credential_kind = "access".into();
         let mut claims = active_claims(&access_state, at)?;
+        let absolute = snapshot
+            .current
+            .session
+            .as_ref()
+            .and_then(|session| session.token_expires_at)
+            .map(|value| u64::try_from(value).map_err(|_| SecurityError::InvalidCredential))
+            .transpose()?
+            .unwrap_or(refresh.context.token_expires_at);
+        let absolute = absolute / 1000 * 1000;
+        if at >= absolute {
+            return Err(SecurityError::InvalidCredential);
+        }
         let paired = CredentialRef::new(
             &row.issuer,
             row.paired_access_jti
@@ -250,12 +262,20 @@ impl CredentialLifecycle {
             .await?;
         claims.jti = Uuid::new_v4().to_string();
         claims.iat = at / 1000;
-        let refresh_expiry =
-            u64::try_from(row.expires_at).map_err(|_| SecurityError::InvalidCredential)?;
-        claims.exp = refresh
-            .context
-            .expiry_seconds(claims.iat, access_ttl_seconds)?
-            .min(refresh_expiry / 1000);
+        let idle = at
+            .checked_add(
+                config
+                    .refresh_ttl_seconds
+                    .checked_mul(1000)
+                    .ok_or(SecurityError::CapacityExceeded)?,
+            )
+            .ok_or(SecurityError::CapacityExceeded)?
+            .min(absolute);
+        let idle = idle / 1000 * 1000;
+        let mut context = refresh.context.clone();
+        context.nonce = None;
+        context.token_expires_at = absolute;
+        claims.exp = context.expiry_seconds(claims.iat, config.access_ttl_seconds)?;
         claims.nbf = None;
         let mut random = [0u8; 32];
         rand::rngs::OsRng.fill_bytes(&mut random);
@@ -263,8 +283,6 @@ impl CredentialLifecycle {
         let access_token = budget.run(signer.sign_access(&claims)).await??;
         // OIDC Core 12.2: the original authentication time is retained; nonce
         // is omitted from refresh ID Tokens, rather than inventing a new one.
-        let mut context = refresh.context.clone();
-        context.nonce = None;
         let id_token = budget
             .run(signer.sign_identity_id(&claims, &context, profile, &access_token))
             .await??;
@@ -275,7 +293,8 @@ impl CredentialLifecycle {
             key_id: signer.key_id().into(),
             refresh_jti: replacement.clone(),
             refresh_digest: refresh_digest(&refresh_token),
-            refresh_expires_at: refresh_expiry,
+            refresh_expires_at: idle,
+            token_expires_at: None,
             minted_by: Some(snapshot.reference().clone()),
             new_roots: false,
         })

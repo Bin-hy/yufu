@@ -66,7 +66,7 @@ impl PgSecurityTransaction {
             client_id: code.client_id.clone(),
             protocol_sid: rp.protocol_sid,
             nonce: rp.nonce,
-            root_expires_at: root.expires_at,
+            token_expires_at: root.expires_at,
         })
     }
     pub(crate) async fn identity_authorization_target(
