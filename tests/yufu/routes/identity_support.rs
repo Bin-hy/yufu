@@ -306,7 +306,8 @@ pub async fn identity_tokens_for_environment(
     use std::sync::Arc;
     use yufu::domain::identity::{application::IdentityScopeSet, session::IdentityTokenContext};
     use yufu::service::security::{
-        lifecycle::CredentialLifecycle, repository::PgSecurityRepository,
+        lifecycle::{CredentialLifecycle, SessionTokenConfig},
+        repository::PgSecurityRepository,
     };
     let b = budget(f);
     let mut tx = repository(f).begin(&b).await.unwrap();
@@ -353,7 +354,7 @@ pub async fn identity_tokens_for_environment(
         },
         protocol_sid: Uuid::new_v4(),
         nonce: Some("request-specific-nonce".into()),
-        root_expires_at: root.expires_at,
+        token_expires_at: root.expires_at,
     };
     tx.apply(IdentityWrite::CreateRelyingParty {
         id: rp,
@@ -372,12 +373,20 @@ pub async fn identity_tokens_for_environment(
         Arc::new(PgSecurityRepository::new(f.db.clone(), f.clock.clone())),
         f.clock.clone(),
     );
+    let token_config = SessionTokenConfig {
+        issuer: f.base_url.clone(),
+        access_ttl_seconds: f.config.identity.access_token_ttl_seconds,
+        refresh_ttl_seconds: u64::try_from(f.config.oidc_refresh_token_idle_seconds()).unwrap(),
+        refresh_max_lifetime_seconds: Some(
+            u64::try_from(f.config.oidc_refresh_token_max_seconds()).unwrap(),
+        ),
+    };
     let set = lifecycle
         .issue_identity_session_in_transaction(
             tx.as_mut(),
             &context,
             &profile,
-            f.config.identity.access_token_ttl_seconds,
+            &token_config,
             f.signer.as_ref(),
             &b,
         )
@@ -430,6 +439,7 @@ pub async fn management_tokens_for_user(
                 issuer: f.base_url.clone(),
                 access_ttl_seconds: 300,
                 refresh_ttl_seconds: 3600,
+                refresh_max_lifetime_seconds: None,
             },
             f.signer.as_ref(),
         )

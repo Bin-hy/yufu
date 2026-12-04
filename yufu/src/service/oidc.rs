@@ -43,6 +43,10 @@ impl OidcService {
                 .map_err(|_| SecurityError::DependencyUnavailable)?,
             refresh_ttl_seconds: u64::try_from(state.oidc_refresh_token_exp())
                 .map_err(|_| SecurityError::DependencyUnavailable)?,
+            refresh_max_lifetime_seconds: Some(
+                u64::try_from(state.oidc_refresh_token_max_ttl())
+                    .map_err(|_| SecurityError::DependencyUnavailable)?,
+            ),
         };
         Ok((lifecycle, config))
     }

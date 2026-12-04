@@ -751,6 +751,7 @@ async fn identity_session_shared_transaction_rolls_back_browser_security_pair_an
                 issuer: f.base_url.clone(),
                 access_ttl_seconds: 300,
                 refresh_ttl_seconds: 3600,
+                refresh_max_lifetime_seconds: None,
             },
             f.signer.as_ref(),
         )

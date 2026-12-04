@@ -168,7 +168,11 @@ async fn identity_protocol_exchange_binds_registry_rsa_claims_and_root_deadline(
         .unwrap();
     assert_eq!(issued.scope, "openid profile");
     let set = issued.tokens;
-    assert_eq!(set.claims.exp, root.expires_at / 1000);
+    assert_eq!(
+        set.claims.exp,
+        set.claims.iat + f.config.identity.access_token_ttl_seconds
+    );
+    assert!(set.claims.exp > root.expires_at / 1000);
     assert!(set.claims.bounds.grants().is_empty());
     let access = verified(&f, set.access_token.expose_secret(), "urn:test:Development");
     assert_eq!(access["jti"], set.claims.jti);
@@ -186,7 +190,7 @@ async fn identity_protocol_exchange_binds_registry_rsa_claims_and_root_deadline(
         id["at_hash"],
         URL_SAFE_NO_PAD.encode(&Sha256::digest(set.access_token.expose_secret().as_bytes())[..16])
     );
-    assert_eq!(scalar(&f,&format!("SELECT COUNT(*)::bigint AS value FROM security_credential c JOIN security_session s ON s.id=c.session_id JOIN identity_oidc_rp_session r ON r.id=s.oidc_rp_session_id WHERE c.issuer='{}' AND c.oidc_client_id='exchange-dev' AND s.sso_session_id='{}' AND c.revocation_parent_jti IS NULL AND c.expires_at<={} AND r.protocol_sid='{}'",f.base_url,root.id,root.expires_at,id["sid"].as_str().unwrap())).await,2);
+    assert_eq!(scalar(&f,&format!("SELECT COUNT(*)::bigint AS value FROM security_credential c JOIN security_session s ON s.id=c.session_id JOIN identity_oidc_rp_session r ON r.id=s.oidc_rp_session_id WHERE c.issuer='{}' AND c.oidc_client_id='exchange-dev' AND s.sso_session_id='{}' AND c.revocation_parent_jti IS NULL AND c.expires_at<=COALESCE(s.token_expires_at,{}) AND r.protocol_sid='{}'",f.base_url,root.id,root.expires_at,id["sid"].as_str().unwrap())).await,2);
     assert!(matches!(
         svc.exchange(
             exchange(&code, "exchange-dev", Some(&secret), &verifier),

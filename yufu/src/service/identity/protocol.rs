@@ -12,8 +12,8 @@ use crate::{
     },
     service::security::{
         lifecycle::{
-            CodeExchangeRequest, CredentialLifecycle, RefreshRequest, SessionTokenSet,
-            SessionTokenSigner, authenticate_session_client,
+            CodeExchangeRequest, CredentialLifecycle, RefreshRequest, SessionTokenConfig,
+            SessionTokenSet, SessionTokenSigner, authenticate_session_client,
         },
         repository::now,
     },
@@ -149,6 +149,18 @@ impl ProtocolService {
             clock,
             signer,
             config,
+        })
+    }
+    fn session_token_config(&self) -> Result<SessionTokenConfig, IdentityError> {
+        Ok(SessionTokenConfig {
+            issuer: self.config.issuer(),
+            access_ttl_seconds: self.config.identity.access_token_ttl_seconds,
+            refresh_ttl_seconds: u64::try_from(self.config.oidc_refresh_token_idle_seconds())
+                .map_err(|_| IdentityError::DependencyUnavailable)?,
+            refresh_max_lifetime_seconds: Some(
+                u64::try_from(self.config.oidc_refresh_token_max_seconds())
+                    .map_err(|_| IdentityError::DependencyUnavailable)?,
+            ),
         })
     }
     pub async fn exchange(
@@ -377,6 +389,7 @@ impl IdentityUnitOfWork for Refresh<'_> {
             .load_profile(user_id, self.service.config.email_domain())
             .await?
             .ok_or(IdentityError::AccessDenied)?;
+        let config = self.service.session_token_config()?;
         let tokens = self
             .service
             .lifecycle
@@ -384,7 +397,7 @@ impl IdentityUnitOfWork for Refresh<'_> {
                 transaction,
                 &current,
                 &profile,
-                self.service.config.identity.access_token_ttl_seconds,
+                &config,
                 self.service.signer.as_ref(),
                 self.budget,
             )
@@ -525,6 +538,7 @@ impl IdentityUnitOfWork for Exchange<'_> {
             .load_profile(code.user_id, self.service.config.email_domain())
             .await?
             .ok_or(IdentityError::Unauthenticated)?;
+        let config = self.service.session_token_config()?;
         let tokens = self
             .service
             .lifecycle
@@ -532,7 +546,7 @@ impl IdentityUnitOfWork for Exchange<'_> {
                 transaction,
                 &context,
                 &profile,
-                self.service.config.identity.access_token_ttl_seconds,
+                &config,
                 self.service.signer.as_ref(),
                 self.budget,
             )

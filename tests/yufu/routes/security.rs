@@ -2648,6 +2648,7 @@ fn session_config() -> yufu::service::security::lifecycle::SessionTokenConfig {
         issuer: "https://idp.test".into(),
         access_ttl_seconds: 300,
         refresh_ttl_seconds: 3600,
+        refresh_max_lifetime_seconds: None,
     }
 }
 async fn session_code(

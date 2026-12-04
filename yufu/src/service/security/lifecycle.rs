@@ -29,10 +29,12 @@ pub struct CodeExchangeRequest<'a> {
     pub code_verifier: Option<&'a SecretToken>,
 }
 
+#[derive(Debug, Clone)]
 pub struct SessionTokenConfig {
     pub issuer: String,
     pub access_ttl_seconds: u64,
     pub refresh_ttl_seconds: u64,
+    pub refresh_max_lifetime_seconds: Option<u64>,
 }
 pub struct RefreshRequest<'a> {
     pub refresh_token: &'a SecretToken,
@@ -130,7 +132,7 @@ impl CredentialLifecycle {
         txn: &mut dyn SecurityTransaction,
         context: &crate::domain::identity::session::IdentityTokenContext,
         profile: &auth::claims::IdentityProfile,
-        access_ttl_seconds: u64,
+        config: &SessionTokenConfig,
         signer: &dyn SessionTokenSigner,
         budget: &SecurityBudget,
     ) -> Result<SessionTokenSet, SecurityError> {
@@ -150,10 +152,32 @@ impl CredentialLifecycle {
             .ok_or(SecurityError::InvalidCredential)?;
         let config = SessionTokenConfig {
             issuer: context.admission.principal().issuer().into(),
-            access_ttl_seconds,
-            refresh_ttl_seconds: crate::domain::identity::session::DEFAULT_SSO_TTL_SECONDS,
+            ..config.clone()
         };
         let at = now(self.clock.as_ref())?;
+        let absolute = at
+            .checked_add(
+                config
+                    .refresh_max_lifetime_seconds
+                    .ok_or(SecurityError::InvalidCredential)?
+                    .checked_mul(1000)
+                    .ok_or(SecurityError::CapacityExceeded)?,
+            )
+            .ok_or(SecurityError::CapacityExceeded)?;
+        let absolute = absolute / 1000 * 1000;
+        if at >= absolute {
+            return Err(SecurityError::InvalidCredential);
+        }
+        let idle = at
+            .checked_add(
+                config
+                    .refresh_ttl_seconds
+                    .checked_mul(1000)
+                    .ok_or(SecurityError::CapacityExceeded)?,
+            )
+            .ok_or(SecurityError::CapacityExceeded)?
+            .min(absolute);
+        let idle = idle / 1000 * 1000;
         let mut claims = session_claims(
             &config,
             context
@@ -166,13 +190,15 @@ impl CredentialLifecycle {
             binding.application,
             at,
         )?;
-        claims.exp = context.expiry_seconds(claims.iat, config.access_ttl_seconds)?;
+        let mut token_context = context.clone();
+        token_context.token_expires_at = absolute;
+        claims.exp = token_context.expiry_seconds(claims.iat, config.access_ttl_seconds)?;
         let mut random = [0u8; 32];
         rand::rngs::OsRng.fill_bytes(&mut random);
         let refresh_token = SecretToken::new(hex::encode(random))?;
         let access_token = budget.run(signer.sign_access(&claims)).await??;
         let id_token = budget
-            .run(signer.sign_identity_id(&claims, context, profile, &access_token))
+            .run(signer.sign_identity_id(&claims, &token_context, profile, &access_token))
             .await??;
         txn.register_session_pair(SessionRegistration {
             client_id: Some(context.client_id.clone()),
@@ -180,7 +206,8 @@ impl CredentialLifecycle {
             key_id: signer.key_id().into(),
             refresh_jti: uuid::Uuid::new_v4().to_string(),
             refresh_digest: refresh_digest(&refresh_token),
-            refresh_expires_at: context.root_expires_at / 1_000 * 1_000,
+            refresh_expires_at: idle,
+            token_expires_at: Some(absolute),
             minted_by: None,
             new_roots: true,
         })
@@ -350,6 +377,7 @@ impl CredentialLifecycle {
                 minted_by: None,
                 new_roots: true,
                 root_expires_at: None,
+                token_expires_at: None,
             },
             config,
             signer,
@@ -495,10 +523,16 @@ impl CredentialLifecycle {
             .await?;
         claims.jti = uuid::Uuid::new_v4().to_string();
         claims.iat = at / 1000;
-        claims.exp = expiry(claims.iat, config.access_ttl_seconds)?;
-        if let Some(state) = &snapshot.current.identity {
-            claims.exp = claims.exp.min(state.root_expires_at / 1000);
-        }
+        let absolute = snapshot
+            .current
+            .session
+            .as_ref()
+            .and_then(|session| session.token_expires_at)
+            .map(|value| u64::try_from(value).map_err(|_| SecurityError::InvalidCredential))
+            .transpose()?;
+        let absolute = absolute.map(|value| value / 1000 * 1000);
+        claims.exp = expiry(claims.iat, config.access_ttl_seconds)?
+            .min(absolute.map(|value| value / 1000).unwrap_or(u64::MAX));
         claims.nbf = None;
         // A replacement retains the original upper bound, independently of any
         // roles added since issuance. Current policy is still checked on access.
@@ -509,11 +543,8 @@ impl CredentialLifecycle {
                 nonce: None,
                 minted_by: Some(snapshot.reference().clone()),
                 new_roots: false,
-                root_expires_at: snapshot
-                    .current
-                    .identity
-                    .as_ref()
-                    .map(|state| state.root_expires_at),
+                root_expires_at: absolute,
+                token_expires_at: None,
             },
             config,
             signer,
@@ -555,6 +586,17 @@ impl CredentialLifecycle {
             .await?
             .ok_or(SecurityError::InvalidCredential)?;
         let at = now(self.clock.as_ref())?;
+        let absolute = config
+            .refresh_max_lifetime_seconds
+            .map(|max| {
+                at.checked_add(
+                    max.checked_mul(1000)
+                        .ok_or(SecurityError::CapacityExceeded)?,
+                )
+                .ok_or(SecurityError::CapacityExceeded)
+                .map(|value| value / 1000 * 1000)
+            })
+            .transpose()?;
         if code.used
             || code.client_id != client.client_id
             || code.redirect_uri.as_deref() != request.redirect_uri
@@ -598,6 +640,9 @@ impl CredentialLifecycle {
             at,
         )?;
         claims.bounds = txn.session_bounds(&claims).await?;
+        if let Some(absolute) = absolute {
+            claims.exp = claims.exp.min(absolute / 1000);
+        }
         txn.consume_code(code.id, now(self.clock.as_ref())?).await?;
         let (set, registration) = mint_session_pair(
             SessionMint {
@@ -606,7 +651,8 @@ impl CredentialLifecycle {
                 nonce: code.nonce.as_deref(),
                 minted_by: None,
                 new_roots: true,
-                root_expires_at: None,
+                root_expires_at: absolute,
+                token_expires_at: absolute,
             },
             config,
             signer,
@@ -718,8 +764,8 @@ pub(crate) fn status_for_snapshot(
         validate_parent(snapshot, &claims, time)?,
         snapshot.current.identity.as_ref(),
     ) {
-        (Some(parent), Some(identity)) => Some(parent.min(identity.root_expires_at)),
-        (None, Some(identity)) => Some(identity.root_expires_at),
+        (Some(parent), Some(identity)) => Some(parent.min(identity.token_expires_at)),
+        (None, Some(identity)) => Some(identity.token_expires_at),
         (parent, None) => parent,
     };
     let key = snapshot
@@ -818,7 +864,7 @@ fn active_claims(
         && (claims
             .exp
             .checked_mul(1000)
-            .is_none_or(|expiry| expiry > identity.root_expires_at)
+            .is_none_or(|expiry| expiry > identity.token_expires_at)
             || identity.managed.is_some() && !claims.bounds.grants().is_empty())
     {
         return Err(SecurityError::InvalidCredential);
@@ -1038,6 +1084,7 @@ struct SessionMint<'a> {
     minted_by: Option<CredentialRef>,
     new_roots: bool,
     root_expires_at: Option<u64>,
+    token_expires_at: Option<u64>,
 }
 async fn mint_session_pair(
     mint: SessionMint<'_>,
@@ -1053,6 +1100,7 @@ async fn mint_session_pair(
         minted_by,
         new_roots,
         root_expires_at,
+        token_expires_at,
     } = mint;
     let refresh_exp = expiry(claims.iat, config.refresh_ttl_seconds)?
         .min(root_expires_at.map(|at| at / 1000).unwrap_or(u64::MAX));
@@ -1081,6 +1129,7 @@ async fn mint_session_pair(
         refresh_jti: uuid::Uuid::new_v4().to_string(),
         refresh_digest: refresh_digest(&refresh_token),
         refresh_expires_at: refresh_exp * 1000,
+        token_expires_at,
         minted_by,
         new_roots,
     };
@@ -1156,7 +1205,7 @@ impl SessionTokenSigner for auth::token_manager::IdTokenSigner {
             || claims
                 .exp
                 .checked_mul(1000)
-                .is_none_or(|expiry| expiry > context.root_expires_at)
+                .is_none_or(|expiry| expiry > context.token_expires_at)
         {
             return Err(SecurityError::InvalidCredential);
         }

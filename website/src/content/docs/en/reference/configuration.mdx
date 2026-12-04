@@ -64,10 +64,13 @@ The SSO deadline is fixed at password authentication and does not slide when bro
 | `issuer` | derived from `http.public` or `http.listen` | Public issuer; HTTPS in production |
 | `rsa_private_key_path` | `conf/oidc_rsa_private.local.pem` | RS256 signing key path |
 | `access_token_expire_seconds` | follows `auth.exp_seconds` | Legacy OIDC access-token lifetime |
-| `refresh_token_expire_seconds` | follows `auth.refresh_exp_seconds` | Refresh-token lifetime |
+| `refresh_token_expire_seconds` | follows `auth.refresh_exp_seconds` | Downstream refresh-token idle lifetime; each refresh slides the deadline forward |
+| `refresh_token_max_lifetime_seconds` | `7776000` | Absolute downstream refresh-token family lifetime (90 days) from the initial authorization; refresh never extends it |
 | `email_domain` | `yufu.local` | Domain used by UserInfo when a user has no email |
 | `signing_algorithm` | `RS256` | `RS256`, or `HS256` for tests |
 | `mcp_token_max_ttl_days` | `90` | Maximum lifetime for long-lived MCP tokens |
+
+Downstream OIDC tokens are separate from the browser SSO session: `[identity].sso_session_ttl_seconds` (12 hours) only controls console sign-in. Downstream refresh tokens slide within a 7-day idle window and have a 90-day absolute limit. Natural SSO-session expiry does not invalidate them, but sign-out, user disablement, password changes, and application/consent or RP-session revocation still revoke them immediately. Tokens issued before this change keep their original expiry; sign in again to receive the new lifetimes.
 
 ### `[[oidc.bootstrap_clients]]`
 

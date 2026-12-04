@@ -39,6 +39,7 @@ mod m20261117_000001_site_branding;
 mod m20261127_000001_external_identity;
 mod m20261129_000001_access_assignment_user_index;
 mod m20261130_000001_enterprise_administrator;
+mod m20261204_000001_oidc_downstream_lifetime;
 pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
@@ -122,6 +123,9 @@ impl MigratorTrait for Migrator {
         ));
         migrations.push(Box::new(
             seed::m20261130_000002_administrator_operations::Migration,
+        ));
+        migrations.push(Box::new(
+            m20261204_000001_oidc_downstream_lifetime::Migration,
         ));
         migrations
     }

@@ -28,9 +28,26 @@ impl BrowserSessionSnapshot {
         account: &AccountSnapshot,
         now_millis: u64,
     ) -> Result<(), IdentityError> {
+        self.validate_common(account, now_millis, true)
+    }
+    /// Downstream OIDC tokens may outlive the browser SSO session. Revocation,
+    /// disabled accounts and auth epoch changes still invalidate them.
+    pub fn validate_for_token_family(
+        &self,
+        account: &AccountSnapshot,
+        now_millis: u64,
+    ) -> Result<(), IdentityError> {
+        self.validate_common(account, now_millis, false)
+    }
+    fn validate_common(
+        &self,
+        account: &AccountSnapshot,
+        now_millis: u64,
+        require_unexpired: bool,
+    ) -> Result<(), IdentityError> {
         ensure_enabled(account)?;
         if self.revoked_at.is_some()
-            || now_millis >= self.expires_at
+            || (require_unexpired && now_millis >= self.expires_at)
             || self.authenticated_at > now_millis
             || self.expires_at <= self.authenticated_at
             || self.user_id != account.user_id
@@ -256,7 +273,7 @@ pub struct IdentityTokenContext {
     pub client_id: String,
     pub protocol_sid: Uuid,
     pub nonce: Option<String>,
-    pub root_expires_at: u64,
+    pub token_expires_at: u64,
 }
 impl IdentityTokenContext {
     pub fn expiry_seconds(
@@ -264,9 +281,9 @@ impl IdentityTokenContext {
         now_seconds: u64,
         requested_ttl: u64,
     ) -> Result<u64, IdentityError> {
-        let root_expires_seconds = self.root_expires_at / 1000;
+        let token_expires_seconds = self.token_expires_at / 1000;
         if self.admission.auth_time > now_seconds
-            || now_seconds >= root_expires_seconds
+            || now_seconds >= token_expires_seconds
             || requested_ttl == 0
         {
             return Err(IdentityError::Unauthenticated);
@@ -274,7 +291,7 @@ impl IdentityTokenContext {
         Ok(now_seconds
             .checked_add(requested_ttl)
             .ok_or(IdentityError::CapacityExceeded)?
-            .min(root_expires_seconds))
+            .min(token_expires_seconds))
     }
     pub fn refresh(
         &self,
@@ -439,6 +456,24 @@ mod tests {
     }
 
     #[test]
+    fn test_token_family_validation_ignores_sso_expiry_but_keeps_revocation() {
+        let root = root();
+        let a = account();
+        assert!(root.validate(&a, 200_000).is_err());
+        assert!(root.validate_for_token_family(&a, 200_000).is_ok());
+        assert!(root.validate_for_token_family(&a, 250_000).is_ok());
+        let mut revoked = root.clone();
+        revoked.revoked_at = Some(140_000);
+        assert!(revoked.validate_for_token_family(&a, 150_000).is_err());
+        let mut changed = a.clone();
+        changed.auth_epoch += 1;
+        assert!(root.validate_for_token_family(&changed, 150_000).is_err());
+        let mut future = root.clone();
+        future.authenticated_at = 300_000;
+        assert!(future.validate_for_token_family(&a, 250_000).is_err());
+    }
+
+    #[test]
     fn test_flow_proofs_are_separate_bound_and_one_use() {
         let mut flow = FlowHandle {
             id: Uuid::new_v4(),
@@ -575,14 +610,14 @@ mod tests {
             client_id: "rp-one".into(),
             protocol_sid: Uuid::new_v4(),
             nonce: Some("nonce-one".into()),
-            root_expires_at: root.expires_at,
+            token_expires_at: root.expires_at,
         };
         assert_eq!(context.expiry_seconds(150, 300).unwrap(), 200);
         let refreshed = context.refresh(admission.clone(), 150).unwrap();
         assert_eq!(refreshed.admission, context.admission);
         assert_eq!(refreshed.protocol_sid, context.protocol_sid);
         assert_eq!(refreshed.nonce, context.nonce);
-        assert_eq!(refreshed.root_expires_at, context.root_expires_at);
+        assert_eq!(refreshed.token_expires_at, context.token_expires_at);
         assert!(context.refresh(admission.clone(), 200).is_err());
         let mut obsolete = admission;
         obsolete.access_generation += 1;
